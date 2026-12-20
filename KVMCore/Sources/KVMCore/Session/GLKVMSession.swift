@@ -78,6 +78,7 @@ public final class GLKVMSession: KVMSession {
         self.client = client
         self.decoder = decoder
 
+        let stats = renderCoordinator.stats
         streamTask = Task { [weak self] in
             do {
                 // Login + password save stay outside the retry scope so an auth failure surfaces
@@ -133,6 +134,9 @@ public final class GLKVMSession: KVMSession {
                             await controlSocket.sendMouseAbsoluteReport(report)
                         }
                         localMouseMoveCoalescer = mouseMoveCoalescer
+                        await controlSocket.setOnRoundTrip { roundTrip in
+                            stats.recordRoundTrip(roundTrip)
+                        }
 
                         let mediaSocket = GLKVMH264MediaSocket(device: configuration.device, authToken: authToken)
                         var frameIterator = try mediaSocket
@@ -183,7 +187,10 @@ public final class GLKVMSession: KVMSession {
                         // Streaming is live — the frame loop is now terminal (no retry mid-stream).
                         do {
                             if let firstFrame { try decoder.decode(firstFrame) }
-                            try await decoder.decodeAll(from: &frameIterator) { $0 }
+                            try await decoder.decodeAll(from: &frameIterator) { frame in
+                                if let frame { stats.recordBytes(frame.payload.count) }
+                                return frame
+                            }
                             await MainActor.run {
                                 guard let self, self.generation == myGeneration else { return }
                                 self.finishDisconnected()

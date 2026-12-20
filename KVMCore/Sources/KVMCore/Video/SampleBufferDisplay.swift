@@ -239,6 +239,9 @@ public final class SampleBufferRenderCoordinator: @unchecked Sendable {
     private var lastSampleBuffer: CMSampleBuffer?
     private var lastPresentationTime: CMTime?
     private var sampleObserver: (@Sendable (CMSampleBuffer) -> Void)?
+    /// Frame rate is counted here, where every session's frames pass; sessions add bytes and
+    /// round trips where they know them.
+    public let stats = StreamStatsMeter()
 
     public init(flushQueuedFrames: Bool = false) {
         self.renderMode = flushQueuedFrames ? .sampleBufferFlushingQueuedFrames : .sampleBuffer
@@ -314,6 +317,8 @@ public final class SampleBufferRenderCoordinator: @unchecked Sendable {
         let display = display
         let minimapDisplay = minimapDisplay
         lock.unlock()
+
+        stats.recordFrame()
 
         observer?(sampleBuffer)
         display?.enqueue(sampleBuffer, renderMode: renderMode)

@@ -19,6 +19,7 @@ public actor GLKVMControlSocket {
     private let ownedSession: URLSession?
     private var task: URLSessionWebSocketTask?
     private var heartbeatTask: Task<Void, Never>?
+    private var roundTripTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var onDisconnect: (@Sendable (Error) -> Void)?
     private var onHostStatusUpdate: (@Sendable (KVMHostStatus) -> Void)?
@@ -107,7 +108,15 @@ public actor GLKVMControlSocket {
         }
     }
 
+    /// Starts reporting the socket's round-trip time; call after `connect()`.
+    public func setOnRoundTrip(_ report: @escaping @Sendable (Duration) -> Void) {
+        roundTripTask?.cancel()
+        roundTripTask = task.map { probeRoundTrips(of: $0, report: report) }
+    }
+
     public func close() {
+        roundTripTask?.cancel()
+        roundTripTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         receiveTask?.cancel()

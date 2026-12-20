@@ -22,6 +22,8 @@ public final class ViewerViewModel: ObservableObject {
     @Published public var showFullscreenBanner: Bool = false
     @Published public var fullscreenKeyCaptureMode: FullscreenKeyCaptureMode = .off
     @Published public var hostStatus: KVMHostStatus?
+    /// Frame rate, bitrate and latency for the toolbar, refreshed each second; `nil` unless streaming.
+    @Published public private(set) var streamStats: StreamStatsMeter.Snapshot?
 
     public var toggleFullscreen: (() -> Void)?
     public let renderCoordinator: SampleBufferRenderCoordinator
@@ -80,6 +82,16 @@ public final class ViewerViewModel: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &zoomObservers)
 
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                let snapshot = self.renderCoordinator.stats.takeSnapshot()
+                let stats = self.state == .streaming ? snapshot : nil
+                if self.streamStats != stats { self.streamStats = stats }
+            }
+        }
+
         attemptAutoConnect()
     }
 
@@ -93,6 +105,9 @@ public final class ViewerViewModel: ObservableObject {
     }
 
     public var isStreaming: Bool { session.isStreaming }
+    /// Reconnecting while the last frame is still on screen: an automatic reconnect keeps the
+    /// video size, whereas a fresh connect flushes it.
+    public var isReconnecting: Bool { state == .connecting && videoSize != nil }
     public var powerControl: KVMPowerControl? { session.powerControl }
     public var supportsPowerControl: Bool { device.kvmType == .comet }
     public var supportsHostStatus: Bool { device.kvmType == .comet }
@@ -207,6 +222,7 @@ public final class ViewerViewModel: ObservableObject {
     }
 
     private func connect(with password: String) {
+        renderCoordinator.stats.reset()
         session.connect(KVMSessionConfiguration(
             device: device,
             password: password,

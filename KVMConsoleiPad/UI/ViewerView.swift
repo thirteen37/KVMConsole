@@ -50,6 +50,7 @@ struct ViewerView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             videoArea
+                .animation(.easeInOut(duration: 0.2), value: model.isReconnecting)
 
             if model.passwordPrompt != nil {
                 passwordPromptOverlay
@@ -107,6 +108,11 @@ struct ViewerView: View {
                 videoSize: model.videoSize
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if model.isReconnecting {
+                StaleFrameOverlay()
+                    .transition(.opacity)
+            }
 
             PointerCaptureView(
                 isEnabled: model.isStreaming && model.isMouseCaptureEnabled,
@@ -238,6 +244,13 @@ struct ViewerView: View {
                         .foregroundStyle(statusColor)
                     Text(model.state.displayText)
                         .font(.callout)
+                }
+
+                if let stats = model.streamStats {
+                    Text(stats.summary)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("Frame rate · bitrate · round trip to the device")
                 }
             }
             .padding(.horizontal, 12)

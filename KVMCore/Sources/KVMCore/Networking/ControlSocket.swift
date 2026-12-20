@@ -18,6 +18,7 @@ public actor ControlSocket {
     private let session: URLSession
     private var task: URLSessionWebSocketTask?
     private var heartbeatTask: Task<Void, Never>?
+    private var roundTripTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var onDisconnect: (@Sendable (Error) -> Void)?
 
@@ -71,7 +72,15 @@ public actor ControlSocket {
         try? await task.send(.data(report.nanoKVMMessageData))
     }
 
+    /// Starts reporting the socket's round-trip time; call after `connect()`.
+    public func setOnRoundTrip(_ report: @escaping @Sendable (Duration) -> Void) {
+        roundTripTask?.cancel()
+        roundTripTask = task.map { probeRoundTrips(of: $0, report: report) }
+    }
+
     public func close() {
+        roundTripTask?.cancel()
+        roundTripTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         receiveTask?.cancel()
@@ -111,5 +120,23 @@ public actor ControlSocket {
         }
         components.path = "/api/ws"
         return components.url
+    }
+}
+
+/// Pings `task` every `interval` and reports each WebSocket round trip, for the viewer's
+/// latency readout. A ping that never gets a pong simply reports nothing.
+func probeRoundTrips(
+    of task: URLSessionWebSocketTask,
+    every interval: Duration = .seconds(2),
+    report: @escaping @Sendable (Duration) -> Void
+) -> Task<Void, Never> {
+    Task {
+        while !Task.isCancelled {
+            let start = ContinuousClock.now
+            task.sendPing { error in
+                if error == nil { report(start.duration(to: .now)) }
+            }
+            try? await Task.sleep(for: interval)
+        }
     }
 }

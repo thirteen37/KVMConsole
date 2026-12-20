@@ -75,6 +75,7 @@ public final class NanoKVMSession: KVMSession {
         self.client = client
         self.decoder = decoder
 
+        let stats = renderCoordinator.stats
         streamTask = Task { [weak self] in
             do {
                 // Login + password save stay outside the retry scope so an auth failure surfaces
@@ -119,6 +120,9 @@ public final class NanoKVMSession: KVMSession {
                         }
                         let mouseMoveCoalescer = MouseMoveCoalescer { report in
                             await controlSocket.sendMouseAbsoluteReport(report)
+                        }
+                        await controlSocket.setOnRoundTrip { roundTrip in
+                            stats.recordRoundTrip(roundTrip)
                         }
 
                         let videoSocket = H264StreamSocket(device: configuration.device, token: token)
@@ -170,7 +174,10 @@ public final class NanoKVMSession: KVMSession {
                         // the stream), reconnect from scratch; any other failure ends the session.
                         do {
                             try decoder.decode(firstFrame)
-                            try await decoder.decodeAll(from: &frameIterator) { $0 }
+                            try await decoder.decodeAll(from: &frameIterator) { frame in
+                                stats.recordBytes(frame.payload.count)
+                                return frame
+                            }
                             await MainActor.run { self?.reconnectAfterVideoLoss(configuration, generation: myGeneration) }
                         } catch H264StreamError.streamStalled {
                             await MainActor.run { self?.reconnectAfterVideoLoss(configuration, generation: myGeneration) }
