@@ -13,7 +13,8 @@ public actor RFBClient {
     /// non-incremental request for one pixel. Core RFB, unlike Fence, which Apple's server
     /// may not speak (and it has dropped updates over a message it disliked before).
     static let probeInterval: Duration = .seconds(2)
-    static let stallTimeout: Duration = .seconds(6)
+    /// Apple has taken over 4 s to answer a probe on a ~400 kb/s link.
+    static let stallTimeout: Duration = .seconds(10)
 
     private let device: Device
     private let profile: RFBSessionProfile
@@ -334,7 +335,6 @@ public actor RFBClient {
 
     private func handleFramebufferUpdate() async throws {
         let wireArrivalHostTime = CMClockGetTime(CMClockGetHostTimeClock())
-        watchdog?.frameArrived()
         // ponytail: any update counts as the probe's answer, so an unrelated update that
         // lands first reads short; good enough for a toolbar readout.
         if let probeSentAt {
@@ -515,6 +515,8 @@ public actor RFBClient {
                 throw RFBError.connectionClosed
             }
             result.append(chunk)
+            // Any bytes count: on a slow link one large update can take seconds to arrive.
+            watchdog?.frameArrived()
         }
         return result
     }
