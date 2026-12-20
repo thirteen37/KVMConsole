@@ -10,6 +10,14 @@ final class DeviceKVMTypeTests: XCTestCase {
         XCTAssertTrue(Device.KVMType.vnc.requiresPasswordAuthentication)
     }
 
+    func test_videoIncludesCursor_isFalseForRFBOnly() {
+        XCTAssertTrue(Device.KVMType.nanoKVMLite.videoIncludesCursor)
+        XCTAssertTrue(Device.KVMType.nanoKVMUSB.videoIncludesCursor)
+        XCTAssertTrue(Device.KVMType.comet.videoIncludesCursor)
+        XCTAssertFalse(Device.KVMType.appleScreenSharing.videoIncludesCursor)
+        XCTAssertFalse(Device.KVMType.vnc.videoIncludesCursor)
+    }
+
     func test_iconBadgeSymbol_distinguishesLiteAndUSB() {
         XCTAssertEqual(Device.KVMType.nanoKVMLite.iconBadgeSymbol, "network")
         XCTAssertEqual(Device.KVMType.nanoKVMUSB.iconBadgeSymbol, "cable.connector")
