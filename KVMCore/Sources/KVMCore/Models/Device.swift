@@ -63,6 +63,13 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
             self != .nanoKVMUSB
         }
 
+        /// Whether the host's cursor is drawn into the video. True for the H.264/capture
+        /// KVMs, where it lags by the full round trip, so the viewer adds a local dot to aim
+        /// with. RFB framebuffers omit the cursor, so those viewers draw a local arrow.
+        public var videoIncludesCursor: Bool {
+            self != .appleScreenSharing && self != .vnc
+        }
+
         /// A small SF Symbol drawn as a corner badge to distinguish types that otherwise
         /// share an icon. NanoKVM Lite (IP-based) and NanoKVM USB both use the `sipeed`
         /// asset, so they are badged `network` vs `cable.connector` respectively. Types

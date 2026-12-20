@@ -5,7 +5,8 @@ import SwiftUI
 struct KeyboardCaptureView: NSViewRepresentable {
     let isKeyboardEnabled: Bool
     let isMouseEnabled: Bool
-    let hidesLocalCursor: Bool
+    /// Cursor shown over the video while the mouse is forwarded; `nil` hides it.
+    let localCursor: NSCursor?
     let isScrollInverted: Bool
     let allowsKeyRepeat: Bool
     let videoSize: CGSize?
@@ -17,7 +18,7 @@ struct KeyboardCaptureView: NSViewRepresentable {
         let view = CaptureNSView()
         view.onKeyboardReport = onKeyboardReport
         view.onMouseReport = onMouseReport
-        view.hidesLocalCursor = hidesLocalCursor
+        view.localCursor = localCursor
         view.setKeyboardEnabled(isKeyboardEnabled)
         view.setMouseEnabled(isMouseEnabled)
         view.isScrollInverted = isScrollInverted
@@ -30,7 +31,7 @@ struct KeyboardCaptureView: NSViewRepresentable {
     func updateNSView(_ nsView: CaptureNSView, context: Context) {
         nsView.onKeyboardReport = onKeyboardReport
         nsView.onMouseReport = onMouseReport
-        nsView.hidesLocalCursor = hidesLocalCursor
+        nsView.localCursor = localCursor
         nsView.setKeyboardEnabled(isKeyboardEnabled)
         nsView.setMouseEnabled(isMouseEnabled)
         nsView.isScrollInverted = isScrollInverted
@@ -43,8 +44,9 @@ struct KeyboardCaptureView: NSViewRepresentable {
 final class CaptureNSView: NSView {
     private(set) var isKeyboardEnabled = false
     private(set) var isMouseEnabled = false
-    var hidesLocalCursor = true {
+    var localCursor: NSCursor? {
         didSet {
+            guard localCursor !== oldValue else { return }
             updateCursorVisibility()
         }
     }
@@ -139,8 +141,31 @@ final class CaptureNSView: NSView {
     }
 
     private func updateCursorVisibility() {
-        setCursorHidden(hidesLocalCursor && isMouseEnabled && isMouseInside)
+        setCursorHidden(localCursor == nil && isMouseEnabled && isMouseInside)
+        window?.invalidateCursorRects(for: self)
     }
+
+    override func resetCursorRects() {
+        if isMouseEnabled, let localCursor {
+            addCursorRect(bounds, cursor: localCursor)
+        }
+    }
+
+    /// A small dot for aiming when the host's own cursor lags behind in the video.
+    static let dotCursor: NSCursor = {
+        // Small enough not to hide the host's cursor when the video is scaled down.
+        let size = NSSize(width: 6, height: 6)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            NSColor.white.withAlphaComponent(0.8).setFill()
+            dot.fill()
+            NSColor.black.withAlphaComponent(0.6).setStroke()
+            dot.lineWidth = 1
+            dot.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
+    }()
 
     private func setCursorHidden(_ shouldHide: Bool) {
         if shouldHide && !isCursorHidden {

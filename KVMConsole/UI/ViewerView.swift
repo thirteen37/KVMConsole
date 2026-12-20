@@ -42,6 +42,8 @@ struct ViewerView: View {
     @State private var window: NSWindow?
     @State private var coordinator: FullscreenKeyCaptureCoordinator?
     @State private var toolbarHideTask: Task<Void, Never>?
+    /// App-wide: the host cursor in H.264 video lags a full round trip behind the mouse.
+    @AppStorage("showsLocalCursor") private var showsLocalCursor = true
 
     private static let toolbarHideDelayNs: UInt64 = 2_000_000_000
 
@@ -109,7 +111,7 @@ struct ViewerView: View {
             KeyboardCaptureView(
                 isKeyboardEnabled: model.isStreaming && model.isKeyboardCaptureEnabled && !model.isFullscreen,
                 isMouseEnabled: model.isStreaming && model.isMouseCaptureEnabled,
-                hidesLocalCursor: hidesLocalCursor,
+                localCursor: localCursor,
                 isScrollInverted: model.isScrollInverted,
                 allowsKeyRepeat: allowsKeyRepeat,
                 videoSize: model.videoSize,
@@ -128,8 +130,9 @@ struct ViewerView: View {
         }
     }
 
-    private var hidesLocalCursor: Bool {
-        model.device.kvmType != .appleScreenSharing && model.device.kvmType != .vnc
+    private var localCursor: NSCursor? {
+        guard model.device.kvmType.videoIncludesCursor else { return .arrow }
+        return showsLocalCursor ? CaptureNSView.dotCursor : nil
     }
 
     private var allowsKeyRepeat: Bool {
@@ -175,6 +178,17 @@ struct ViewerView: View {
             .help(model.isScrollInverted
                   ? "Scroll direction inverted — click to use natural direction"
                   : "Natural scroll direction — click to invert")
+
+            if model.device.kvmType.videoIncludesCursor {
+                Toggle(isOn: $showsLocalCursor) {
+                    Label("Local Cursor", systemImage: "smallcircle.filled.circle")
+                }
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .help(showsLocalCursor
+                      ? "Showing a local dot to aim with — click to hide it"
+                      : "Local cursor hidden — click to show a dot that tracks the mouse without lag")
+            }
         }
 
         groupSpacer
@@ -200,12 +214,10 @@ struct ViewerView: View {
                     )
                 }
 
-                HStack(spacing: 4) {
-                    Image(systemName: connectionSymbol)
-                        .foregroundStyle(statusColor)
-                    Text(model.state.displayText)
-                        .font(.callout)
-                }
+                Label(model.state.displayText, systemImage: connectionSymbol)
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(statusColor)
+                    .help(model.state.displayText)
 
                 if let stats = model.streamStats {
                     Text(stats.summary)
@@ -268,7 +280,7 @@ struct ViewerView: View {
     private var captureStatusLabelView: some View {
         Label(captureStatusLabel, systemImage: captureStatusSymbol)
             .font(.callout)
-            .labelStyle(.titleAndIcon)
+            .labelStyle(.iconOnly)
             .foregroundStyle(captureStatusForeground)
     }
 
