@@ -31,9 +31,11 @@ public final class NanoKVMSession: KVMSession {
     /// post-login setup a bounded number of times before surfacing an error.
     private static let maxConnectAttempts = 3
     private static let connectRetryBackoff: Duration = .milliseconds(750)
-    /// Bounds each attempt's `.connecting` state: if the opened stream accepts the socket but never
-    /// delivers a frame (a stalled streamer), the attempt fails and retries rather than hanging.
-    private static let connectFirstFrameTimeout: Duration = .seconds(5)
+    /// Longest gap allowed between video frames. Before the first frame it bounds each attempt's
+    /// `.connecting` state (a stalled streamer fails the attempt and retries); once streaming, the
+    /// NanoKVM sends frames continuously even for a static screen, so this much silence means the
+    /// device dropped the video and the session reconnects.
+    private static let frameTimeout: Duration = .seconds(5)
 
     public init(
         passwordStore: PasswordStore = KeychainPasswordStore(),
@@ -53,6 +55,10 @@ public final class NanoKVMSession: KVMSession {
 
     public func connect(_ configuration: KVMSessionConfiguration) {
         disconnect(updateState: false)
+        start(configuration)
+    }
+
+    private func start(_ configuration: KVMSessionConfiguration) {
         generation &+= 1
         let myGeneration = generation
         state = .connecting
@@ -117,7 +123,7 @@ public final class NanoKVMSession: KVMSession {
 
                         let videoSocket = H264StreamSocket(device: configuration.device, token: token)
                         var frameIterator = try videoSocket
-                            .frames(firstFrameTimeout: Self.connectFirstFrameTimeout)
+                            .frames(frameTimeout: Self.frameTimeout)
                             .makeAsyncIterator()
                         localVideoSocket = videoSocket
 
@@ -160,14 +166,14 @@ public final class NanoKVMSession: KVMSession {
                             return
                         }
 
-                        // Streaming is live — the frame loop is now terminal (no retry mid-stream).
+                        // Streaming is live. If the device drops the video (it went silent or closed
+                        // the stream), reconnect from scratch; any other failure ends the session.
                         do {
                             try decoder.decode(firstFrame)
                             try await decoder.decodeAll(from: &frameIterator) { $0 }
-                            await MainActor.run {
-                                guard let self, self.generation == myGeneration else { return }
-                                self.finishDisconnected()
-                            }
+                            await MainActor.run { self?.reconnectAfterVideoLoss(configuration, generation: myGeneration) }
+                        } catch H264StreamError.streamStalled {
+                            await MainActor.run { self?.reconnectAfterVideoLoss(configuration, generation: myGeneration) }
                         } catch {
                             let isCancellation = isCancellationError(error)
                             await MainActor.run {
@@ -239,10 +245,14 @@ public final class NanoKVMSession: KVMSession {
         }
     }
 
-    private func finishDisconnected() {
-        clearResources(cancelTask: false)
-        state = .disconnected
-        onFlush?()
+    private func reconnectAfterVideoLoss(_ configuration: KVMSessionConfiguration, generation myGeneration: Int) {
+        guard generation == myGeneration else { return }
+        KVMLog.nanokvm.info("NanoKVM video stopped mid-stream; reconnecting")
+        // Unlike connect(), keep the last frame, zoom and video size on screen until the new
+        // stream's first frame replaces them; blanking on every reconnect is distracting.
+        clearResources(cancelTask: true)
+        renderCoordinator.restartTimeline()
+        start(configuration)
     }
 
     private func finishWithError(_ error: Error) {

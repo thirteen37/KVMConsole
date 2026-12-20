@@ -10,6 +10,12 @@ import QuartzCore
 public protocol SampleBufferDisplaying: AnyObject {
     func enqueue(_ sampleBuffer: CMSampleBuffer, renderMode: SampleBufferRenderMode)
     func flush()
+    /// Drops queued frames but keeps the displayed image, ready for a new stream timeline.
+    func discardQueuedFrames()
+}
+
+extension SampleBufferDisplaying {
+    public func discardQueuedFrames() {}
 }
 
 public final class SampleBufferDisplay: SampleBufferDisplaying {
@@ -189,6 +195,15 @@ public final class SampleBufferDisplay: SampleBufferDisplaying {
         return (width, height)
     }
 
+    public func discardQueuedFrames() {
+        let discard = { [sampleLayer] in sampleLayer.sampleBufferRenderer.flush() }
+        if Thread.isMainThread {
+            discard()
+        } else {
+            DispatchQueue.main.async(execute: discard)
+        }
+    }
+
     public func flush() {
         enqueuedCount = 0
         KVMLog.video.info("Sample buffer display layer flush")
@@ -325,6 +340,20 @@ public final class SampleBufferRenderCoordinator: @unchecked Sendable {
 
         display?.flush()
         minimapDisplay?.flush()
+    }
+
+    /// Starts a new stream timeline while keeping the current picture on screen, so a reconnect
+    /// shows the last frame until the new stream's first frame replaces it. The new stream's
+    /// timestamps may restart from zero, which `shouldAccept` would otherwise reject.
+    public func restartTimeline() {
+        lock.lock()
+        lastPresentationTime = nil
+        let display = display
+        let minimapDisplay = minimapDisplay
+        lock.unlock()
+
+        display?.discardQueuedFrames()
+        minimapDisplay?.discardQueuedFrames()
     }
 
     private func shouldAccept(presentationTime: CMTime) -> Bool {
