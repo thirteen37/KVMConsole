@@ -7,12 +7,20 @@ public actor RFBClient {
     public typealias SampleBufferHandler = @Sendable (CMSampleBuffer) -> Void
     public typealias VideoSizeHandler = @Sendable (CGSize) -> Void
     public typealias AuthenticatedHandler = @Sendable () -> Void
+    public typealias RoundTripHandler = @Sendable (Duration) -> Void
+
+    /// A quiet screen sends nothing, so liveness needs a probe the server must answer: a
+    /// non-incremental request for one pixel. Core RFB, unlike Fence, which Apple's server
+    /// may not speak (and it has dropped updates over a message it disliked before).
+    static let probeInterval: Duration = .seconds(2)
+    static let stallTimeout: Duration = .seconds(6)
 
     private let device: Device
     private let profile: RFBSessionProfile
     private let onSampleBuffer: SampleBufferHandler
     private let onVideoSize: VideoSizeHandler
     private let onAuthenticated: AuthenticatedHandler
+    private let onRoundTrip: RoundTripHandler
     private let queue = DispatchQueue(label: "com.kvmconsole.rfb.connection")
     private let framebuffer = RFBFramebuffer()
     private let writer = RFBConnectionWriter()
@@ -23,19 +31,25 @@ public actor RFBClient {
     private var receiveTimeoutSeconds: TimeInterval?
     private var continuousUpdatesActive = false
     private var framebufferPollTask: Task<Void, Never>?
+    private var livenessTasks: [Task<Void, Never>] = []
+    private var watchdog: StreamWatchdog?
+    private var probeSentAt: ContinuousClock.Instant?
+    private var stalled = false
 
     public init(
         device: Device,
         profile: RFBSessionProfile,
         onSampleBuffer: @escaping SampleBufferHandler,
         onVideoSize: @escaping VideoSizeHandler,
-        onAuthenticated: @escaping AuthenticatedHandler = {}
+        onAuthenticated: @escaping AuthenticatedHandler = {},
+        onRoundTrip: @escaping RoundTripHandler = { _ in }
     ) {
         self.device = device
         self.profile = profile
         self.onSampleBuffer = onSampleBuffer
         self.onVideoSize = onVideoSize
         self.onAuthenticated = onAuthenticated
+        self.onRoundTrip = onRoundTrip
         self.inputSender = RFBInputSender(inputEchoUpdatePolicy: profile.inputEchoUpdatePolicy)
     }
 
@@ -51,11 +65,12 @@ public actor RFBClient {
             receiveTimeoutSeconds = 15
             try await handshake(password: password)
             receiveTimeoutSeconds = nil
+            startLivenessProbe()
             try await updateLoop()
         } catch {
             receiveTimeoutSeconds = nil
             close()
-            throw error
+            throw stalled ? RFBError.stalled : error
         }
     }
 
@@ -63,6 +78,8 @@ public actor RFBClient {
         inputSender.cancel()
         framebufferPollTask?.cancel()
         framebufferPollTask = nil
+        livenessTasks.forEach { $0.cancel() }
+        livenessTasks = []
         writer.close()
         connection = nil
     }
@@ -227,6 +244,34 @@ public actor RFBClient {
         }
     }
 
+    private func startLivenessProbe() {
+        let watchdog = StreamWatchdog(timeout: Self.stallTimeout)
+        watchdog.frameArrived()
+        self.watchdog = watchdog
+        livenessTasks = [
+            Task { [weak self] in
+                while (try? await Task.sleep(for: Self.probeInterval)) != nil {
+                    await self?.sendProbe()
+                }
+            },
+            Task { [weak self] in
+                guard await watchdog.waitForStall() != nil else { return }
+                await self?.failStalled()
+            },
+        ]
+    }
+
+    private func sendProbe() {
+        if probeSentAt == nil { probeSentAt = .now }
+        writer.sendImmediately(RFBClientMessage.framebufferUpdateRequest(incremental: false, x: 0, y: 0, width: 1, height: 1))
+    }
+
+    private func failStalled() {
+        KVMLog.rfb.info("RFB server stopped answering probes; dropping the connection")
+        stalled = true
+        writer.close()
+    }
+
     /// Periodically nudges the server with incremental FBURs so it always
     /// has a request to drain when the framebuffer changes. Apple Screen
     /// Sharing only emits an update when there is a pending FBUR; in
@@ -289,6 +334,13 @@ public actor RFBClient {
 
     private func handleFramebufferUpdate() async throws {
         let wireArrivalHostTime = CMClockGetTime(CMClockGetHostTimeClock())
+        watchdog?.frameArrived()
+        // ponytail: any update counts as the probe's answer, so an unrelated update that
+        // lands first reads short; good enough for a toolbar readout.
+        if let probeSentAt {
+            onRoundTrip(probeSentAt.duration(to: .now))
+            self.probeSentAt = nil
+        }
         let header = try await readExact(byteCount: 3)
         var headerReader = RFBByteReader(header)
         try headerReader.skip(1)

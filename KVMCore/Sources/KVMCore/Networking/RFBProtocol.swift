@@ -9,6 +9,7 @@ public enum RFBError: Error, LocalizedError, Equatable {
     case unsupportedEncoding(Int32)
     case timeout(String)
     case connectionClosed
+    case stalled
 
     public var errorDescription: String? {
         switch self {
@@ -29,6 +30,8 @@ public enum RFBError: Error, LocalizedError, Equatable {
             return "Timed out while \(operation)."
         case .connectionClosed:
             return "The RFB connection closed."
+        case .stalled:
+            return "The RFB server stopped responding."
         }
     }
 }

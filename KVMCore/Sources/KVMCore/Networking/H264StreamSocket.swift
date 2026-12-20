@@ -61,7 +61,7 @@ enum H264StreamBuffering {
 /// Detects a stream that has gone silent. The NanoKVM sends frames continuously even for a
 /// static screen, yet it can drop the video connection mid-stream in a way URLSession never
 /// reports (the socket sits in CLOSE_WAIT and `receive()` waits forever), freezing the picture.
-struct H264StreamWatchdog: Sendable {
+struct StreamWatchdog: Sendable {
     let timeout: Duration
     private let start = ContinuousClock.now
     private let lastFrame = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
@@ -139,7 +139,7 @@ public final class H264StreamSocket: @unchecked Sendable {
         return H264StreamBuffering.makeStream { continuation in
             webSocketTask.resume()
 
-            let watchdog = frameTimeout.map(H264StreamWatchdog.init(timeout:))
+            let watchdog = frameTimeout.map(StreamWatchdog.init(timeout:))
             let timeoutTask: Task<Void, Never>? = watchdog.map { watchdog in
                 Task {
                     guard let error = await watchdog.waitForStall() else { return }

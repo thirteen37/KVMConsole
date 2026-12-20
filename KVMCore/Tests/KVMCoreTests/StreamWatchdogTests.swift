@@ -1,9 +1,9 @@
 import XCTest
 @testable import KVMCore
 
-final class H264StreamWatchdogTests: XCTestCase {
+final class StreamWatchdogTests: XCTestCase {
     func test_noFrameAtAllReportsFirstFrameTimeout() async {
-        let watchdog = H264StreamWatchdog(timeout: .milliseconds(50))
+        let watchdog = StreamWatchdog(timeout: .milliseconds(50))
 
         let error = await watchdog.waitForStall()
 
@@ -15,7 +15,7 @@ final class H264StreamWatchdogTests: XCTestCase {
     func test_framesThenSilenceReportsStall() async throws {
         // Wide margins: the feeder's sleep may overrun by up to 700 ms on a busy CI runner
         // before the frame lands too late to extend the deadline.
-        let watchdog = H264StreamWatchdog(timeout: .seconds(1))
+        let watchdog = StreamWatchdog(timeout: .seconds(1))
         let started = ContinuousClock.now
         watchdog.frameArrived()
         let feeder = Task {
@@ -32,7 +32,7 @@ final class H264StreamWatchdogTests: XCTestCase {
     }
 
     func test_cancellationReturnsNil() async {
-        let watchdog = H264StreamWatchdog(timeout: .seconds(10))
+        let watchdog = StreamWatchdog(timeout: .seconds(10))
         let task = Task { await watchdog.waitForStall() }
 
         task.cancel()
