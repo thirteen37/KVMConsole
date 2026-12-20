@@ -35,6 +35,24 @@ final class SampleBufferRenderCoordinatorTests: XCTestCase {
         XCTAssertEqual(main.enqueuedPTS.first, minimap.enqueuedPTS.first)
     }
 
+    /// A reconnect opens a new stream whose timestamps may restart from zero. Its frames must
+    /// still be shown, without blanking the picture in between.
+    func test_restartTimelineAcceptsEarlierTimestampsWithoutBlanking() throws {
+        let coordinator = SampleBufferRenderCoordinator(renderMode: .sampleBuffer)
+        let main = FakeDisplay()
+        coordinator.attach(display: main)
+        let flushesAfterAttach = main.flushCount
+        let late = CMTime(value: 100, timescale: 60)
+        let early = CMTime(value: 1, timescale: 60)
+
+        coordinator.enqueue(try makeSampleBuffer(pts: late))
+        coordinator.restartTimeline()
+        coordinator.enqueue(try makeSampleBuffer(pts: early))
+
+        XCTAssertEqual(main.enqueuedPTS, [late, early])
+        XCTAssertEqual(main.flushCount, flushesAfterAttach, "restarting the timeline must not blank the display")
+    }
+
     func test_freshMinimapIsSeededWithLastAcceptedFrame() throws {
         let coordinator = SampleBufferRenderCoordinator(renderMode: .sampleBuffer)
         let main = FakeDisplay()

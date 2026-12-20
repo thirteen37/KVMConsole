@@ -1,5 +1,6 @@
 @preconcurrency import CoreMedia
 import Foundation
+import os
 
 public enum H264StreamError: Error, LocalizedError, Equatable {
     case invalidURL
@@ -8,6 +9,7 @@ public enum H264StreamError: Error, LocalizedError, Equatable {
     case unsupportedMessage
     case streamEndedBeforeFirstFrame
     case firstFrameTimedOut
+    case streamStalled
 
     public var errorDescription: String? {
         switch self {
@@ -17,6 +19,7 @@ public enum H264StreamError: Error, LocalizedError, Equatable {
         case .unsupportedMessage: return "H.264 stream returned a non-binary message."
         case .streamEndedBeforeFirstFrame: return "H.264 stream closed before delivering a frame."
         case .firstFrameTimedOut: return "H.264 stream did not deliver a frame in time."
+        case .streamStalled: return "H.264 stream stopped delivering frames."
         }
     }
 }
@@ -25,7 +28,6 @@ public struct H264StreamFrame: Equatable, Sendable {
     public let isKeyFrame: Bool
     public let timestampMicros: UInt64
     public let payload: Data
-    public let sequenceNumber: UInt64
     /// Host-clock time at which this frame's wire bytes were received.
     /// Always populated by the production WebSocket readers; consumed only by
     /// `LatencyBench`. Production rendering ignores it.
@@ -35,53 +37,58 @@ public struct H264StreamFrame: Equatable, Sendable {
         isKeyFrame: Bool,
         timestampMicros: UInt64,
         payload: Data,
-        sequenceNumber: UInt64 = 0,
         wireArrivalHostTime: CMTime? = nil
     ) {
         self.isKeyFrame = isKeyFrame
         self.timestampMicros = timestampMicros
         self.payload = payload
-        self.sequenceNumber = sequenceNumber
         self.wireArrivalHostTime = wireArrivalHostTime
     }
 }
 
 enum H264StreamBuffering {
-    static let frameLimit = 12
+    /// Unbounded on purpose: every P-frame references the one before it, so dropping any frame
+    /// (say, during a burst after a Wi-Fi stall, or while the main thread is busy) corrupts the
+    /// picture until the next keyframe, which NanoKVM may not send for a long time. A backlog
+    /// drains in milliseconds because decoding is far faster than the frame rate.
+    static func makeStream<Element>(
+        _ build: (AsyncThrowingStream<Element, Error>.Continuation) -> Void
+    ) -> AsyncThrowingStream<Element, Error> {
+        AsyncThrowingStream(bufferingPolicy: .unbounded, build)
+    }
 }
 
-struct H264StreamFrameSequencer {
-    private var nextSequenceNumber: UInt64 = 0
-    private var droppedFrameCount: UInt64 = 0
-    private let source: String
+/// Detects a stream that has gone silent. The NanoKVM sends frames continuously even for a
+/// static screen, yet it can drop the video connection mid-stream in a way URLSession never
+/// reports (the socket sits in CLOSE_WAIT and `receive()` waits forever), freezing the picture.
+struct H264StreamWatchdog: Sendable {
+    let timeout: Duration
+    private let start = ContinuousClock.now
+    private let lastFrame = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
 
-    init(source: String) {
-        self.source = source
+    init(timeout: Duration) {
+        self.timeout = timeout
     }
 
-    mutating func nextFrame(from frame: H264StreamFrame) -> H264StreamFrame {
-        defer { nextSequenceNumber &+= 1 }
-        return H264StreamFrame(
-            isKeyFrame: frame.isKeyFrame,
-            timestampMicros: frame.timestampMicros,
-            payload: frame.payload,
-            sequenceNumber: nextSequenceNumber,
-            wireArrivalHostTime: frame.wireArrivalHostTime
-        )
+    func frameArrived() {
+        lastFrame.withLock { $0 = .now }
     }
 
-    /// `Element` is `H264StreamFrame` or `H264StreamFrame?` (GLKVM's no-signal marker stream).
-    mutating func recordYield<Element>(_ result: AsyncThrowingStream<Element, Error>.Continuation.YieldResult) {
-        guard case .dropped(let dropped) = result, let droppedFrame = dropped as? H264StreamFrame else { return }
-
-        droppedFrameCount &+= 1
-        guard droppedFrameCount <= 5 || droppedFrameCount.isMultiple(of: 30) else { return }
-
-        let source = source
-        let totalDropped = droppedFrameCount
-        KVMLog.video.info(
-            "H.264 stream buffer dropped frame source=\(source, privacy: .public) appSequence=\(droppedFrame.sequenceNumber, privacy: .public) totalDropped=\(totalDropped, privacy: .public)"
-        )
+    /// Returns once `timeout` passes without a frame: `.firstFrameTimedOut` if none ever
+    /// arrived, else `.streamStalled`. Returns `nil` if cancelled first.
+    func waitForStall() async -> H264StreamError? {
+        while true {
+            let last = lastFrame.withLock { $0 }
+            let deadline = (last ?? start) + timeout
+            if ContinuousClock.now >= deadline {
+                return last == nil ? .firstFrameTimedOut : .streamStalled
+            }
+            do {
+                try await Task.sleep(until: deadline)
+            } catch {
+                return nil
+            }
+        }
     }
 }
 
@@ -116,11 +123,10 @@ public final class H264StreamSocket: @unchecked Sendable {
         self.session = session
     }
 
-    /// - Parameter firstFrameTimeout: when non-nil, the stream fails with `.firstFrameTimedOut`
-    ///   if no decodable frame arrives within this interval of `resume()`. Guards against a device
-    ///   that accepts the WebSocket but then stalls (e.g. while its streamer restarts) without ever
-    ///   sending a frame or closing the connection.
-    public func frames(firstFrameTimeout: Duration? = nil) throws -> AsyncThrowingStream<H264StreamFrame, Error> {
+    /// - Parameter frameTimeout: when non-nil, the stream fails if no decodable frame arrives
+    ///   within this interval: `.firstFrameTimedOut` before the first frame (e.g. while the
+    ///   device's streamer restarts), `.streamStalled` after it (the device silently dropped us).
+    public func frames(frameTimeout: Duration? = nil) throws -> AsyncThrowingStream<H264StreamFrame, Error> {
         guard let url = streamURL else { throw H264StreamError.invalidURL }
 
         var request = URLRequest(url: url)
@@ -130,21 +136,19 @@ public final class H264StreamSocket: @unchecked Sendable {
         let webSocketTask = session.webSocketTask(with: request)
         task = webSocketTask
 
-        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(H264StreamBuffering.frameLimit)) { continuation in
+        return H264StreamBuffering.makeStream { continuation in
             webSocketTask.resume()
 
-            let timeoutTask: Task<Void, Never>? = firstFrameTimeout.map { timeout in
+            let watchdog = frameTimeout.map(H264StreamWatchdog.init(timeout:))
+            let timeoutTask: Task<Void, Never>? = watchdog.map { watchdog in
                 Task {
-                    try? await Task.sleep(for: timeout)
-                    guard !Task.isCancelled else { return }
-                    continuation.finish(throwing: H264StreamError.firstFrameTimedOut)
+                    guard let error = await watchdog.waitForStall() else { return }
+                    continuation.finish(throwing: error)
                     webSocketTask.cancel(with: .goingAway, reason: nil)
                 }
             }
 
             let receiveTask = Task {
-                var frameSequencer = H264StreamFrameSequencer(source: "NanoKVM H.264")
-                var firstFrameYielded = false
                 do {
                     while !Task.isCancelled {
                         let message = try await webSocketTask.receive()
@@ -157,14 +161,10 @@ public final class H264StreamSocket: @unchecked Sendable {
                                     isKeyFrame: parsed.isKeyFrame,
                                     timestampMicros: parsed.timestampMicros,
                                     payload: parsed.payload,
-                                    sequenceNumber: parsed.sequenceNumber,
                                     wireArrivalHostTime: wireArrival
                                 )
-                                if !firstFrameYielded {
-                                    firstFrameYielded = true
-                                    timeoutTask?.cancel()
-                                }
-                                frameSequencer.recordYield(continuation.yield(frameSequencer.nextFrame(from: stamped)))
+                                watchdog?.frameArrived()
+                                continuation.yield(stamped)
                             } catch H264StreamError.frameTooShort, H264StreamError.emptyPayload {
                                 continue
                             }
@@ -176,6 +176,7 @@ public final class H264StreamSocket: @unchecked Sendable {
                     }
                     continuation.finish()
                 } catch {
+                    timeoutTask?.cancel()
                     if Task.isCancelled {
                         continuation.finish()
                     } else {
