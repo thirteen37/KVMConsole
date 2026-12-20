@@ -214,12 +214,10 @@ struct ViewerView: View {
                     )
                 }
 
-                HStack(spacing: 4) {
-                    Image(systemName: connectionSymbol)
-                        .foregroundStyle(statusColor)
-                    Text(model.state.displayText)
-                        .font(.callout)
-                }
+                Label(model.state.displayText, systemImage: connectionSymbol)
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(statusColor)
+                    .help(model.state.displayText)
 
                 if let stats = model.streamStats {
                     Text(stats.summary)
@@ -282,7 +280,7 @@ struct ViewerView: View {
     private var captureStatusLabelView: some View {
         Label(captureStatusLabel, systemImage: captureStatusSymbol)
             .font(.callout)
-            .labelStyle(.titleAndIcon)
+            .labelStyle(.iconOnly)
             .foregroundStyle(captureStatusForeground)
     }
 
