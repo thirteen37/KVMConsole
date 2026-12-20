@@ -44,6 +44,10 @@ public final class RFBSession: KVMSession {
 
     public func connect(_ configuration: KVMSessionConfiguration) {
         disconnect(updateState: false)
+        start(configuration)
+    }
+
+    private func start(_ configuration: KVMSessionConfiguration) {
         generation &+= 1
         let myGeneration = generation
         state = .connecting
@@ -65,6 +69,9 @@ public final class RFBSession: KVMSession {
             },
             onAuthenticated: { [passwordStore] in
                 try? passwordStore.savePassword(configuration.password, for: configuration.passwordAccount)
+            },
+            onRoundTrip: { [stats = renderCoordinator.stats] roundTrip in
+                stats.recordRoundTrip(roundTrip)
             }
         )
         let mouseMoveCoalescer = MouseMoveCoalescer { report in
@@ -87,6 +94,8 @@ public final class RFBSession: KVMSession {
                     guard let self, self.generation == myGeneration else { return }
                     if isCancellation {
                         self.clearResources(cancelTask: false)
+                    } else if error as? RFBError == .stalled {
+                        self.reconnectAfterStall(configuration)
                     } else {
                         self.finishWithError(error)
                     }
@@ -114,6 +123,13 @@ public final class RFBSession: KVMSession {
         Task(priority: .userInitiated) {
             await mouseMoveCoalescer.enqueue(report)
         }
+    }
+
+    /// Keeps the last frame (no `onFlush`) so the viewer can dim it while we reconnect.
+    private func reconnectAfterStall(_ configuration: KVMSessionConfiguration) {
+        KVMLog.rfb.info("RFB server stalled; reconnecting")
+        clearResources(cancelTask: false)
+        start(configuration)
     }
 
     private func finishDisconnected() {
