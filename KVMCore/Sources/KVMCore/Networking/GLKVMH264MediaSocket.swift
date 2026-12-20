@@ -89,7 +89,7 @@ public final class GLKVMH264MediaSocket: @unchecked Sendable {
         webSocketTask.priority = URLSessionTask.highPriority
         task = webSocketTask
 
-        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(H264StreamBuffering.frameLimit)) { continuation in
+        return H264StreamBuffering.makeStream { continuation in
             webSocketTask.resume()
             startHeartbeat(task: webSocketTask)
 
@@ -102,7 +102,6 @@ public final class GLKVMH264MediaSocket: @unchecked Sendable {
             }
 
             let receiveTask = Task { [weak self] in
-                var frameSequencer = H264StreamFrameSequencer(source: "GLKVM direct H.264")
                 var firstFrameYielded = false
                 do {
                     while !Task.isCancelled {
@@ -120,14 +119,13 @@ public final class GLKVMH264MediaSocket: @unchecked Sendable {
                                     isKeyFrame: frame.isKeyFrame,
                                     timestampMicros: frame.timestampMicros,
                                     payload: frame.payload,
-                                    sequenceNumber: frame.sequenceNumber,
                                     wireArrivalHostTime: wireArrival
                                 )
                                 if !firstFrameYielded {
                                     firstFrameYielded = true
                                     graceTask?.cancel()
                                 }
-                                frameSequencer.recordYield(continuation.yield(frameSequencer.nextFrame(from: stamped)))
+                                continuation.yield(stamped)
                             }
                         @unknown default:
                             throw GLKVMH264MediaError.unsupportedMessage

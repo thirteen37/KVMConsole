@@ -25,7 +25,6 @@ public struct H264StreamFrame: Equatable, Sendable {
     public let isKeyFrame: Bool
     public let timestampMicros: UInt64
     public let payload: Data
-    public let sequenceNumber: UInt64
     /// Host-clock time at which this frame's wire bytes were received.
     /// Always populated by the production WebSocket readers; consumed only by
     /// `LatencyBench`. Production rendering ignores it.
@@ -35,53 +34,24 @@ public struct H264StreamFrame: Equatable, Sendable {
         isKeyFrame: Bool,
         timestampMicros: UInt64,
         payload: Data,
-        sequenceNumber: UInt64 = 0,
         wireArrivalHostTime: CMTime? = nil
     ) {
         self.isKeyFrame = isKeyFrame
         self.timestampMicros = timestampMicros
         self.payload = payload
-        self.sequenceNumber = sequenceNumber
         self.wireArrivalHostTime = wireArrivalHostTime
     }
 }
 
 enum H264StreamBuffering {
-    static let frameLimit = 12
-}
-
-struct H264StreamFrameSequencer {
-    private var nextSequenceNumber: UInt64 = 0
-    private var droppedFrameCount: UInt64 = 0
-    private let source: String
-
-    init(source: String) {
-        self.source = source
-    }
-
-    mutating func nextFrame(from frame: H264StreamFrame) -> H264StreamFrame {
-        defer { nextSequenceNumber &+= 1 }
-        return H264StreamFrame(
-            isKeyFrame: frame.isKeyFrame,
-            timestampMicros: frame.timestampMicros,
-            payload: frame.payload,
-            sequenceNumber: nextSequenceNumber,
-            wireArrivalHostTime: frame.wireArrivalHostTime
-        )
-    }
-
-    /// `Element` is `H264StreamFrame` or `H264StreamFrame?` (GLKVM's no-signal marker stream).
-    mutating func recordYield<Element>(_ result: AsyncThrowingStream<Element, Error>.Continuation.YieldResult) {
-        guard case .dropped(let dropped) = result, let droppedFrame = dropped as? H264StreamFrame else { return }
-
-        droppedFrameCount &+= 1
-        guard droppedFrameCount <= 5 || droppedFrameCount.isMultiple(of: 30) else { return }
-
-        let source = source
-        let totalDropped = droppedFrameCount
-        KVMLog.video.info(
-            "H.264 stream buffer dropped frame source=\(source, privacy: .public) appSequence=\(droppedFrame.sequenceNumber, privacy: .public) totalDropped=\(totalDropped, privacy: .public)"
-        )
+    /// Unbounded on purpose: every P-frame references the one before it, so dropping any frame
+    /// (say, during a burst after a Wi-Fi stall, or while the main thread is busy) corrupts the
+    /// picture until the next keyframe, which NanoKVM may not send for a long time. A backlog
+    /// drains in milliseconds because decoding is far faster than the frame rate.
+    static func makeStream<Element>(
+        _ build: (AsyncThrowingStream<Element, Error>.Continuation) -> Void
+    ) -> AsyncThrowingStream<Element, Error> {
+        AsyncThrowingStream(bufferingPolicy: .unbounded, build)
     }
 }
 
@@ -130,7 +100,7 @@ public final class H264StreamSocket: @unchecked Sendable {
         let webSocketTask = session.webSocketTask(with: request)
         task = webSocketTask
 
-        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(H264StreamBuffering.frameLimit)) { continuation in
+        return H264StreamBuffering.makeStream { continuation in
             webSocketTask.resume()
 
             let timeoutTask: Task<Void, Never>? = firstFrameTimeout.map { timeout in
@@ -143,7 +113,6 @@ public final class H264StreamSocket: @unchecked Sendable {
             }
 
             let receiveTask = Task {
-                var frameSequencer = H264StreamFrameSequencer(source: "NanoKVM H.264")
                 var firstFrameYielded = false
                 do {
                     while !Task.isCancelled {
@@ -157,14 +126,13 @@ public final class H264StreamSocket: @unchecked Sendable {
                                     isKeyFrame: parsed.isKeyFrame,
                                     timestampMicros: parsed.timestampMicros,
                                     payload: parsed.payload,
-                                    sequenceNumber: parsed.sequenceNumber,
                                     wireArrivalHostTime: wireArrival
                                 )
                                 if !firstFrameYielded {
                                     firstFrameYielded = true
                                     timeoutTask?.cancel()
                                 }
-                                frameSequencer.recordYield(continuation.yield(frameSequencer.nextFrame(from: stamped)))
+                                continuation.yield(stamped)
                             } catch H264StreamError.frameTooShort, H264StreamError.emptyPayload {
                                 continue
                             }

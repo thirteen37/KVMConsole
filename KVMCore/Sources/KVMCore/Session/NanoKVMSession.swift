@@ -163,10 +163,7 @@ public final class NanoKVMSession: KVMSession {
                         // Streaming is live — the frame loop is now terminal (no retry mid-stream).
                         do {
                             try decoder.decode(firstFrame)
-                            while let frame = try await frameIterator.next() {
-                                try Task.checkCancellation()
-                                try decoder.decode(frame)
-                            }
+                            try await decoder.decodeAll(from: &frameIterator) { $0 }
                             await MainActor.run {
                                 guard let self, self.generation == myGeneration else { return }
                                 self.finishDisconnected()
