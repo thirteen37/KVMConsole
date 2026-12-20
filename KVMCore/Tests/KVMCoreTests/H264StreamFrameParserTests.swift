@@ -36,6 +36,19 @@ final class H264StreamFrameParserTests: XCTestCase {
         }
     }
 
+    func test_ackEchoesFrameTimestampLittleEndian() {
+        XCTAssertEqual(
+            H264StreamSocket.ackMessage(for: 0x0102_0304_0506_0708),
+            Data([2, 8, 7, 6, 5, 4, 3, 2, 1])
+        )
+    }
+
+    func test_streamURLRequestsFlowControl() {
+        let socket = H264StreamSocket(device: Device(name: "test", host: "nanokvm.local"), token: "t")
+
+        XCTAssertEqual(socket.streamURL?.absoluteString, "ws://nanokvm.local/api/stream/h264/direct?flow=8")
+    }
+
     private func frameData(key: Bool, timestamp: UInt64, payload: [UInt8]) -> Data {
         var data = Data([key ? 1 : 0])
         var littleEndianTimestamp = timestamp.littleEndian

@@ -165,6 +165,7 @@ public final class H264StreamSocket: @unchecked Sendable {
                                 )
                                 watchdog?.frameArrived()
                                 continuation.yield(stamped)
+                                webSocketTask.send(.data(Self.ackMessage(for: parsed.timestampMicros))) { _ in }
                             } catch H264StreamError.frameTooShort, H264StreamError.emptyPayload {
                                 continue
                             }
@@ -198,7 +199,18 @@ public final class H264StreamSocket: @unchecked Sendable {
         task = nil
     }
 
-    private var streamURL: URL? {
+    /// Frames the device may send ahead of our acks (firmware 2.5.0+; older firmware ignores
+    /// the `flow` query and discards our acks). Without it the device queues frames on a slow
+    /// link until latency balloons or a 2 s write timeout drops the socket. When the window is
+    /// full it skips to the next keyframe, so what arrives always decodes. 8 matches the web UI.
+    static let flowWindow = 8
+
+    /// Ack for a received frame: message type 2, then its timestamp as little-endian UInt64.
+    static func ackMessage(for timestampMicros: UInt64) -> Data {
+        withUnsafeBytes(of: timestampMicros.littleEndian) { Data([2]) + $0 }
+    }
+
+    var streamURL: URL? {
         var components = URLComponents()
         components.scheme = device.webSocketScheme
         components.host = device.host
@@ -207,6 +219,7 @@ public final class H264StreamSocket: @unchecked Sendable {
             components.port = device.port
         }
         components.path = "/api/stream/h264/direct"
+        components.queryItems = [URLQueryItem(name: "flow", value: String(Self.flowWindow))]
         return components.url
     }
 }
