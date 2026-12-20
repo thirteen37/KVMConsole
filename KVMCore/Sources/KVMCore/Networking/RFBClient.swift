@@ -224,7 +224,7 @@ public actor RFBClient {
         inputSender.updateFramebufferSize(width: width, height: height)
         onVideoSize(CGSize(width: width, height: height))
 
-        try await send(RFBClientMessage.setPixelFormat(.bgra))
+        try await send(RFBClientMessage.setPixelFormat(profile.pixelFormat))
         try await send(RFBClientMessage.setEncodings(preferredEncodings()))
         try await sendFullUpdateRequest(incremental: false)
 
@@ -367,8 +367,14 @@ public actor RFBClient {
             let rectangle = try RFBRectangle(reader: &rectangleReader)
             switch rectangle.encoding {
             case RFBEncoding.raw.rawValue:
-                let bytes = try await readExact(byteCount: Int(rectangle.width) * Int(rectangle.height) * 4)
-                rectangles.append(.raw(rectangle, bytes))
+                let pixelCount = Int(rectangle.width) * Int(rectangle.height)
+                if profile.pixelFormat == .rgb565 {
+                    let bytes = try await readExact(byteCount: pixelCount * 2)
+                    rectangles.append(.raw(rectangle, RFBPixelFormat.bgraBytes(fromRGB565: bytes)))
+                } else {
+                    let bytes = try await readExact(byteCount: pixelCount * 4)
+                    rectangles.append(.raw(rectangle, bytes))
+                }
             case RFBEncoding.copyRect.rawValue:
                 let payload = try await readExact(byteCount: 4)
                 var copyReader = RFBByteReader(payload)
@@ -381,7 +387,7 @@ public actor RFBClient {
                 let length = Int(try lengthReader.readUInt32())
                 let compressedData = try await readExact(byteCount: length)
                 if zrleDecoder == nil {
-                    zrleDecoder = try RFBZRLEDecoder()
+                    zrleDecoder = try RFBZRLEDecoder(pixelFormat: profile.pixelFormat)
                 }
                 rectangles.append(.zrle(rectangle, compressedData))
             case RFBEncoding.desktopSize.rawValue:

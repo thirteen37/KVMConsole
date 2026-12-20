@@ -3,9 +3,12 @@ import Foundation
 public final class RFBZRLEDecoder: @unchecked Sendable {
     private let inflater: RFBZlibInflater
     private var lastPalette: [ZRLEColor] = []
+    private let bytesPerCPixel: Int
 
-    public init() throws {
+    /// Only `.bgra` (3-byte CPIXELs) and `.rgb565` (2-byte) are supported.
+    public init(pixelFormat: RFBPixelFormat = .bgra) throws {
         self.inflater = try RFBZlibInflater()
+        self.bytesPerCPixel = pixelFormat.zrleBytesPerCPixel
     }
 
     public func apply(rect: RFBRectangle, compressedData: Data, to framebuffer: RFBFramebuffer) throws {
@@ -89,7 +92,11 @@ public final class RFBZRLEDecoder: @unchecked Sendable {
     }
 
     private func readColor(reader: inout RFBByteReader) throws -> ZRLEColor {
-        ZRLEColor(
+        if bytesPerCPixel == 2 {
+            let (b, g, r) = RFBPixelFormat.bgr(fromRGB565: try reader.readUInt8(), try reader.readUInt8())
+            return ZRLEColor(byte0: b, byte1: g, byte2: r)
+        }
+        return ZRLEColor(
             byte0: try reader.readUInt8(),
             byte1: try reader.readUInt8(),
             byte2: try reader.readUInt8()
@@ -114,6 +121,19 @@ public final class RFBZRLEDecoder: @unchecked Sendable {
         tileWidth: Int,
         tileHeight: Int
     ) throws {
+        if bytesPerCPixel == 2 {
+            for row in 0..<tileHeight {
+                let dst = output.advanced(by: (tileY + row) * bytesPerRow + tileX * 4)
+                for col in 0..<tileWidth {
+                    let color = try readColor(reader: &reader)
+                    dst[col * 4] = color.byte0
+                    dst[col * 4 + 1] = color.byte1
+                    dst[col * 4 + 2] = color.byte2
+                    dst[col * 4 + 3] = 0
+                }
+            }
+            return
+        }
         let bytes = try reader.readData(count: tileWidth * tileHeight * 3)
         bytes.withUnsafeBytes { source in
             guard let sourceBase = source.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }

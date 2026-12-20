@@ -135,6 +135,7 @@ public struct RFBSessionProfile: Equatable, Sendable {
     public let inputEchoUpdatePolicy: RFBInputEchoUpdatePolicy
     public let usesContinuousUpdates: Bool
     public let framebufferPollInterval: TimeInterval?
+    public let pixelFormat: RFBPixelFormat
 
     /// Apple Screen Sharing's server only emits framebuffer updates in
     /// response to a client `FramebufferUpdateRequest`, and (verified
@@ -153,7 +154,8 @@ public struct RFBSessionProfile: Equatable, Sendable {
         securityPreference: .appleScreenSharing,
         inputEchoUpdatePolicy: .keyboard(minimumInterval: 0.025, trigger: .any),
         usesContinuousUpdates: false,
-        framebufferPollInterval: nil
+        framebufferPollInterval: nil,
+        pixelFormat: .rgb565
     )
 
     public static let vnc = RFBSessionProfile(
@@ -164,12 +166,14 @@ public struct RFBSessionProfile: Equatable, Sendable {
         securityPreference: RFBSecurityPreference,
         inputEchoUpdatePolicy: RFBInputEchoUpdatePolicy = .disabled,
         usesContinuousUpdates: Bool = false,
-        framebufferPollInterval: TimeInterval? = nil
+        framebufferPollInterval: TimeInterval? = nil,
+        pixelFormat: RFBPixelFormat = .bgra
     ) {
         self.securityPreference = securityPreference
         self.inputEchoUpdatePolicy = inputEchoUpdatePolicy
         self.usesContinuousUpdates = usesContinuousUpdates
         self.framebufferPollInterval = framebufferPollInterval
+        self.pixelFormat = pixelFormat
     }
 }
 
@@ -208,6 +212,44 @@ public struct RFBPixelFormat: Equatable, Sendable {
         greenShift: 8,
         blueShift: 0
     )
+
+    /// Two bytes a pixel instead of four (three in ZRLE): about a third less to send on a
+    /// slow link, at the cost of some colour banding.
+    public static let rgb565 = RFBPixelFormat(
+        bitsPerPixel: 16,
+        depth: 16,
+        bigEndianFlag: 0,
+        trueColorFlag: 1,
+        redMax: 31,
+        greenMax: 63,
+        blueMax: 31,
+        redShift: 11,
+        greenShift: 5,
+        blueShift: 0
+    )
+
+    /// ZRLE sends 32 bpp true colour of depth ≤ 24 as 3-byte CPIXELs; otherwise whole pixels.
+    var zrleBytesPerCPixel: Int {
+        bitsPerPixel == 32 && depth <= 24 ? 3 : Int(bitsPerPixel) / 8
+    }
+
+    /// Expands one little-endian RGB565 pixel to 8-bit (blue, green, red).
+    static func bgr(fromRGB565 low: UInt8, _ high: UInt8) -> (UInt8, UInt8, UInt8) {
+        let pixel = UInt16(low) | UInt16(high) << 8
+        let r = UInt8(pixel >> 11), g = UInt8((pixel >> 5) & 0x3F), b = UInt8(pixel & 0x1F)
+        return (b << 3 | b >> 2, g << 2 | g >> 4, r << 3 | r >> 2)
+    }
+
+    static func bgraBytes(fromRGB565 data: Data) -> Data {
+        var output = Data(capacity: data.count * 2)
+        var index = data.startIndex
+        while index + 1 < data.endIndex {
+            let (b, g, r) = bgr(fromRGB565: data[index], data[index + 1])
+            output.append(contentsOf: [b, g, r, 0])
+            index += 2
+        }
+        return output
+    }
 
     public var wireData: Data {
         var writer = RFBByteWriter()

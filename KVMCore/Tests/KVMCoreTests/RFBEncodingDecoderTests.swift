@@ -22,6 +22,41 @@ final class RFBEncodingDecoderTests: XCTestCase {
         )
     }
 
+    /// RGB565 little-endian: 0xF800 is pure red, 0x07E0 pure green, 0x001F pure blue.
+    func test_zrle16BitRawTileExpandsRGB565ToBGRA() throws {
+        let framebuffer = RFBFramebuffer()
+        try framebuffer.resize(width: 3, height: 1)
+        let decoder = try RFBZRLEDecoder(pixelFormat: .rgb565)
+        let rect = RFBRectangle(x: 0, y: 0, width: 3, height: 1, encoding: RFBEncoding.zrle.rawValue)
+
+        let tile = Data([0x00, 0x00, 0xF8, 0xE0, 0x07, 0x1F, 0x00])
+        try decoder.apply(rect: rect, compressedData: try zlibCompress(tile), to: framebuffer)
+
+        XCTAssertEqual(
+            try framebuffer.pixelBytes(),
+            Data([0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0xFF, 0, 0, 0])
+        )
+    }
+
+    func test_zrle16BitSolidTileExpandsRGB565() throws {
+        let framebuffer = RFBFramebuffer()
+        try framebuffer.resize(width: 1, height: 1)
+        let decoder = try RFBZRLEDecoder(pixelFormat: .rgb565)
+        let rect = RFBRectangle(x: 0, y: 0, width: 1, height: 1, encoding: RFBEncoding.zrle.rawValue)
+
+        // 0x8410 = r 16/31, g 32/63, b 16/31: mid grey.
+        try decoder.apply(rect: rect, compressedData: try zlibCompress(Data([0x01, 0x10, 0x84])), to: framebuffer)
+
+        XCTAssertEqual(try framebuffer.pixelBytes(), Data([0x84, 0x82, 0x84, 0]))
+    }
+
+    func test_rgb565ToBGRA() {
+        XCTAssertEqual(
+            RFBPixelFormat.bgraBytes(fromRGB565: Data([0xFF, 0xFF, 0x00, 0x00])),
+            Data([0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 0])
+        )
+    }
+
     func test_zrleSolidTileAppliesColorAcrossTile() throws {
         let framebuffer = RFBFramebuffer()
         try framebuffer.resize(width: 2, height: 2)
