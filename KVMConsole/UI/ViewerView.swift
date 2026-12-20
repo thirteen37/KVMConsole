@@ -52,6 +52,7 @@ struct ViewerView: View {
     var body: some View {
         ZStack(alignment: .top) {
             videoArea
+                .animation(.easeInOut(duration: 0.2), value: model.isReconnecting)
 
             if model.showFullscreenBanner {
                 fullscreenBanner
@@ -100,6 +101,11 @@ struct ViewerView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            if model.isReconnecting {
+                StaleFrameOverlay()
+                    .transition(.opacity)
+            }
+
             KeyboardCaptureView(
                 isKeyboardEnabled: model.isStreaming && model.isKeyboardCaptureEnabled && !model.isFullscreen,
                 isMouseEnabled: model.isStreaming && model.isMouseCaptureEnabled,
@@ -128,6 +134,16 @@ struct ViewerView: View {
 
     private var allowsKeyRepeat: Bool {
         model.device.kvmType == .appleScreenSharing || model.device.kvmType == .vnc
+    }
+
+    /// Separates toolbar glass groups on macOS 26; earlier systems need nothing.
+    @ToolbarContentBuilder
+    private var groupSpacer: some ToolbarContent {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        #endif
     }
 
     @ToolbarContentBuilder
@@ -161,25 +177,22 @@ struct ViewerView: View {
                   : "Natural scroll direction — click to invert")
         }
 
-        ToolbarItem(placement: .primaryAction) {
-            Group {
-                if captureStatus == .limitedFullscreen {
-                    Button { openAccessibilitySettings() } label: { captureStatusLabelView }
-                } else {
-                    captureStatusLabelView
-                }
-            }
-            .help(captureStatusHelp)
-        }
+        groupSpacer
 
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-        }
-        #endif
-
+        // Statuses share one padded item; separate items would merge into the neighbouring
+        // glass group on macOS 26 and run into its edge.
         ToolbarItem(placement: .primaryAction) {
             HStack(spacing: 14) {
+                Group {
+                    if captureStatus == .limitedFullscreen {
+                        Button { openAccessibilitySettings() } label: { captureStatusLabelView }
+                            .buttonStyle(.plain)
+                    } else {
+                        captureStatusLabelView
+                    }
+                }
+                .help(captureStatusHelp)
+
                 if model.supportsHostStatus {
                     HostStatusIndicators(
                         status: model.hostStatus,
@@ -193,9 +206,18 @@ struct ViewerView: View {
                     Text(model.state.displayText)
                         .font(.callout)
                 }
+
+                if let stats = model.streamStats {
+                    Text(stats.summary)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .help("Frame rate · bitrate · round trip to the device")
+                }
             }
             .padding(.horizontal, 12)
         }
+
+        groupSpacer
 
         ToolbarItemGroup(placement: .primaryAction) {
             if model.supportsPowerControl {
