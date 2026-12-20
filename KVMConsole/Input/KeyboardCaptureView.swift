@@ -153,13 +153,14 @@ final class CaptureNSView: NSView {
 
     /// A small dot for aiming when the host's own cursor lags behind in the video.
     static let dotCursor: NSCursor = {
-        let size = NSSize(width: 12, height: 12)
+        // Small enough not to hide the host's cursor when the video is scaled down.
+        let size = NSSize(width: 6, height: 6)
         let image = NSImage(size: size, flipped: false) { rect in
-            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
-            NSColor.white.setFill()
+            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            NSColor.white.withAlphaComponent(0.8).setFill()
             dot.fill()
-            NSColor.black.setStroke()
-            dot.lineWidth = 1.5
+            NSColor.black.withAlphaComponent(0.6).setStroke()
+            dot.lineWidth = 1
             dot.stroke()
             return true
         }
