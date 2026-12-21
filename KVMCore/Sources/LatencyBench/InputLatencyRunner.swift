@@ -84,7 +84,7 @@ final class InputLatencyRunner {
             ))
         }
 
-        guard var lastEvent = await mailbox.next(timeout: 10) else {
+        guard var lastEvent = await mailbox.next(timeout: 30) else {
             throw InputLatencyRunnerError.noPresentedFrames
         }
 

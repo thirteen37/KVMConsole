@@ -202,6 +202,50 @@ final class RFBProtocolTests: XCTestCase {
         )
     }
 
+    // Byte layouts measured by zDesk against macOS 26 (docs/apple-vnc-889.md).
+    func test_appleAutoFramebufferUpdateArmsIntervalOverRectangle() {
+        XCTAssertEqual(
+            Array(RFBClientMessage.appleAutoFramebufferUpdate(intervalMicros: 33_333, width: 1920, height: 1080)),
+            [0x09, 0, 0, 1, 0, 0, 0x82, 0x35, 0, 0, 0, 0, 0x07, 0x80, 0x04, 0x38]
+        )
+    }
+
+    func test_appleViewerInfoIs66BytesOfNumbers() {
+        let info = Array(RFBClientMessage.appleViewerInfo)
+        XCTAssertEqual(info.count, 66)
+        XCTAssertEqual(Array(info[0..<18]), [0x21, 0, 0, 62, 0, 1, 0, 0, 0, 2, 0, 0, 0, 6, 0, 0, 0, 1])
+        XCTAssertEqual(info[25], 26)
+        XCTAssertEqual(info[34], 0xb0)
+        XCTAssertEqual(info[44], 0x40)
+    }
+
+    func test_appleSetModeControl() {
+        XCTAssertEqual(Array(RFBClientMessage.appleSetModeControl), [0x0a, 0, 0, 1])
+    }
+
+    func test_appleDialectReadsButtonsAsCGMouseButtonOrder() {
+        // HID: 0x01 left, 0x02 right, 0x04 middle. RFB: bit 2 middle, bit 3 right.
+        XCTAssertEqual(RFBClient.rfbButtonMask(from: 0x02), 0x04)
+        XCTAssertEqual(RFBClient.rfbButtonMask(from: 0x04), 0x02)
+        // On 3.889 the Mac reads left, right, centre: HID's own order.
+        XCTAssertEqual(RFBClient.rfbButtonMask(from: 0x02, cgButtonOrder: true), 0x02)
+        XCTAssertEqual(RFBClient.rfbButtonMask(from: 0x07, cgButtonOrder: true), 0x07)
+    }
+
+    func test_appleDisplayLayoutFramebufferSize() {
+        // After the u16 length: u16 version, desktop points w/h, framebuffer pixels w/h, ...
+        var payload = Data([0, 5, 0x07, 0x80, 0x04, 0x38, 0x0f, 0x00, 0x08, 0x70])
+        payload.append(Data(count: 0x14 + 0x38 - payload.count))
+        let size = RFBClient.appleLayoutFramebufferSize(payload)
+        XCTAssertEqual(size?.width, 3840)
+        XCTAssertEqual(size?.height, 2160)
+        XCTAssertNil(RFBClient.appleLayoutFramebufferSize(Data([0, 5])))
+    }
+
+    func test_v3_889WireData() {
+        XCTAssertEqual(String(decoding: RFBProtocolVersion.v3_889.wireData, as: UTF8.self), "RFB 003.889\n")
+    }
+
     func test_vncProfileRefusesAppleOnlyServers() {
         XCTAssertThrowsError(
             try RFBAuthentication.selectSecurityType(

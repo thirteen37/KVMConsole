@@ -36,6 +36,9 @@ public actor RFBClient {
     private var watchdog: StreamWatchdog?
     private var probeSentAt: ContinuousClock.Instant?
     private var stalled = false
+    /// The Mac pushes updates on its own, so asking after each one only adds requests.
+    private var pushArmed = false
+    private var appleDialectNegotiated = false
 
     public init(
         device: Device,
@@ -103,12 +106,25 @@ public actor RFBClient {
         return UInt16((normalized * Double(upperBound - 1)).rounded())
     }
 
-    public nonisolated static func rfbButtonMask(from hidButtons: UInt8) -> UInt8 {
+    /// `cgButtonOrder`: a Mac on 3.889 reads the mask as macOS button numbers (left,
+    /// right, centre), which is HID's order, not RFB's (left, middle, right).
+    public nonisolated static func rfbButtonMask(from hidButtons: UInt8, cgButtonOrder: Bool = false) -> UInt8 {
+        if cgButtonOrder { return hidButtons & 0x07 }
         var mask: UInt8 = 0
         if hidButtons & 0x01 != 0 { mask |= 0x01 }
         if hidButtons & 0x04 != 0 { mask |= 0x02 }
         if hidButtons & 0x02 != 0 { mask |= 0x04 }
         return mask
+    }
+
+    /// The framebuffer's pixel size from an `AppleDisplayLayout` payload (after its u16 length).
+    nonisolated static func appleLayoutFramebufferSize(_ payload: Data) -> (width: Int, height: Int)? {
+        var reader = RFBByteReader(payload)
+        guard (try? reader.skip(6)) != nil,
+              let width = try? reader.readUInt16(),
+              let height = try? reader.readUInt16(),
+              width > 0, height > 0 else { return nil }
+        return (Int(width), Int(height))
     }
 
     static func endpointPort(from devicePort: Int) -> NWEndpoint.Port {
@@ -156,7 +172,10 @@ public actor RFBClient {
         guard serverVersion.major == 3, serverVersion.minor >= 8 else {
             throw RFBError.unsupportedProtocolVersion("\(serverVersion.major).\(serverVersion.minor)")
         }
-        try await send(RFBProtocolVersion.v3_8.wireData)
+        // Apple's dialect only to a server that offers it (Apple's viewer sends 3.3 elsewhere).
+        let appleDialect = profile.applePushIntervalMicros != nil && serverVersion == .v3_889
+        try await send((appleDialect ? RFBProtocolVersion.v3_889 : .v3_8).wireData)
+        appleDialectNegotiated = appleDialect
 
         let securityTypeCount = Int(try await readExact(byteCount: 1)[0])
         if securityTypeCount == 0 {
@@ -204,12 +223,14 @@ public actor RFBClient {
         var resultReader = RFBByteReader(resultData)
         let result = try resultReader.readUInt32()
         guard result == 0 else {
-            let reason = try? await readReasonString()
+            // A Mac sends the reason string only to an RFB 3.8 viewer.
+            let reason = appleDialect ? nil : try? await readReasonString()
             throw RFBError.authenticationFailed(reason ?? "security result \(result)")
         }
         onAuthenticated()
 
-        try await send(Data([1]))
+        // 0x80 asks a Mac for its extended ServerInit; 0x01 shares the session.
+        try await send(Data([appleDialect ? 0x81 : 1]))
         let serverInit = try await readExact(byteCount: 24)
         var reader = RFBByteReader(serverInit)
         let width = Int(try reader.readUInt16())
@@ -224,9 +245,18 @@ public actor RFBClient {
         inputSender.updateFramebufferSize(width: width, height: height)
         onVideoSize(CGSize(width: width, height: height))
 
+        if appleDialect {
+            // Cleartext prelude, as Apple's viewer sends at its default encryption level.
+            try await send(RFBClientMessage.appleViewerInfo)
+            try await send(RFBClientMessage.appleSetModeControl)
+        }
         try await send(RFBClientMessage.setPixelFormat(profile.pixelFormat))
         try await send(RFBClientMessage.setEncodings(preferredEncodings()))
         try await sendFullUpdateRequest(incremental: false)
+        if appleDialect {
+            inputSender.useCGButtonOrder()
+            try await armApplePush(width: width, height: height)
+        }
 
         if profile.usesContinuousUpdates {
             try await send(RFBClientMessage.enableContinuousUpdates(
@@ -243,6 +273,18 @@ public actor RFBClient {
         if let pollInterval = profile.framebufferPollInterval, pollInterval > 0 {
             startFramebufferPollLoop(interval: pollInterval)
         }
+    }
+
+    /// `AutoFrameBufferUpdate` over the whole screen. A display layout disarms it.
+    private func armApplePush(width: Int, height: Int) async throws {
+        guard let interval = profile.applePushIntervalMicros else { return }
+        try await send(RFBClientMessage.appleAutoFramebufferUpdate(
+            intervalMicros: interval,
+            width: UInt16(clamping: width),
+            height: UInt16(clamping: height)
+        ))
+        pushArmed = true
+        KVMLog.rfb.info("RFB Apple 3.889 push armed at \(interval, privacy: .public) µs over \(width, privacy: .public)x\(height, privacy: .public)")
     }
 
     private func startLivenessProbe() {
@@ -302,6 +344,9 @@ public actor RFBClient {
         if profile.usesContinuousUpdates {
             encodings.append(.continuousUpdates)
         }
+        if appleDialectNegotiated {
+            encodings += [.appleDisplayLayout, .appleDisplayInfo]
+        }
         return encodings
     }
 
@@ -325,6 +370,9 @@ public actor RFBClient {
                 // back to client-pulled updates from here on.
                 continuousUpdatesActive = false
                 KVMLog.rfb.info("RFB ContinuousUpdates ended by server")
+            case 0x14:
+                // Apple MiscStatus: `14 00 00 04 00 01` and a u16 command (heartbeat, etc.).
+                _ = try await readExact(byteCount: 7)
             case 248:
                 try await handleServerFence()
             default:
@@ -355,7 +403,9 @@ public actor RFBClient {
         // that silently ignored our `EnableContinuousUpdates` (rather
         // than acknowledging or refusing it) still needs FBURs to send
         // anything at all.
-        sendFullUpdateRequestImmediate(incremental: true)
+        if !pushArmed {
+            sendFullUpdateRequestImmediate(incremental: true)
+        }
 
         // Buffer every rectangle's metadata + payload first so the actual
         // pixel writes happen inside a single CVPixelBuffer lock below.
@@ -416,6 +466,18 @@ public actor RFBClient {
                 }
             case RFBEncoding.lastRect.rawValue:
                 break rectangleLoop
+            case RFBEncoding.appleDisplayLayout.rawValue:
+                var lengthReader = RFBByteReader(try await readExact(byteCount: 2))
+                let payload = try await readExact(byteCount: Int(try lengthReader.readUInt16()))
+                if let reported = Self.appleLayoutFramebufferSize(payload),
+                   reported != (framebuffer.width, framebuffer.height) {
+                    rectangles.removeAll(keepingCapacity: true)
+                    try framebuffer.resize(width: reported.width, height: reported.height)
+                    inputSender.updateFramebufferSize(width: reported.width, height: reported.height)
+                    onVideoSize(CGSize(width: reported.width, height: reported.height))
+                    try await sendFullUpdateRequest(incremental: false)
+                }
+                try await armApplePush(width: framebuffer.width, height: framebuffer.height)
             default:
                 throw RFBError.unsupportedEncoding(rectangle.encoding)
             }
@@ -625,9 +687,16 @@ private final class RFBInputSender: @unchecked Sendable {
     private var previousKeyboardReport = HIDKeyboardReport()
     private var framebufferWidth = 0
     private var framebufferHeight = 0
+    private var cgButtonOrder = false
 
     init(inputEchoUpdatePolicy: RFBInputEchoUpdatePolicy) {
         self.inputEchoUpdateRequester = RFBInputEchoUpdateRequester(policy: inputEchoUpdatePolicy)
+    }
+
+    func useCGButtonOrder() {
+        lock.lock()
+        cgButtonOrder = true
+        lock.unlock()
     }
 
     func cancel() {
@@ -690,7 +759,10 @@ private final class RFBInputSender: @unchecked Sendable {
         guard size.width > 0, size.height > 0 else { return }
         let x = RFBClient.rfbCoordinate(from: report.x, upperBound: size.width)
         let y = RFBClient.rfbCoordinate(from: report.y, upperBound: size.height)
-        let baseMask = RFBClient.rfbButtonMask(from: report.buttons)
+        lock.lock()
+        let cgButtonOrder = self.cgButtonOrder
+        lock.unlock()
+        let baseMask = RFBClient.rfbButtonMask(from: report.buttons, cgButtonOrder: cgButtonOrder)
 
         var data = Data()
         if report.wheel == 0 {
