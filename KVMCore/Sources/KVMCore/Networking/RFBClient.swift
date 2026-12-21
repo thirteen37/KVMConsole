@@ -252,7 +252,11 @@ public actor RFBClient {
         }
         try await send(RFBClientMessage.setPixelFormat(profile.pixelFormat))
         try await send(RFBClientMessage.setEncodings(preferredEncodings()))
-        try await sendFullUpdateRequest(incremental: false)
+        // On 3.889 the Mac opens with a display layout, and the full-screen request
+        // follows that (see `appleDisplayLayout`); asking now would fetch the screen twice.
+        if !appleDialect {
+            try await sendFullUpdateRequest(incremental: false)
+        }
         if appleDialect {
             inputSender.useCGButtonOrder()
             try await armApplePush(width: width, height: height)
@@ -475,8 +479,10 @@ public actor RFBClient {
                     try framebuffer.resize(width: reported.width, height: reported.height)
                     inputSender.updateFramebufferSize(width: reported.width, height: reported.height)
                     onVideoSize(CGSize(width: reported.width, height: reported.height))
-                    try await sendFullUpdateRequest(incremental: false)
                 }
+                // The layout itself answers any pending request, the opening full-screen
+                // one included, so ask for the whole screen again.
+                try await sendFullUpdateRequest(incremental: false)
                 try await armApplePush(width: framebuffer.width, height: framebuffer.height)
             default:
                 throw RFBError.unsupportedEncoding(rectangle.encoding)
