@@ -131,8 +131,24 @@ struct ViewerView: View {
     }
 
     private var localCursor: NSCursor? {
-        guard model.device.kvmType.videoIncludesCursor else { return .arrow }
+        guard model.device.kvmType.videoIncludesCursor else {
+            return model.remoteCursor.flatMap(Self.cursor(for:)) ?? .arrow
+        }
         return showsLocalCursor ? CaptureNSView.dotCursor : nil
+    }
+
+    /// One NSCursor per remote shape, so the cursor rect only resets when the shape changes.
+    private static var cursors: [RemoteCursor: NSCursor] = [:]
+
+    private static func cursor(for remote: RemoteCursor) -> NSCursor? {
+        if let cursor = cursors[remote] { return cursor }
+        guard let image = remote.cgImage else { return nil }
+        let cursor = NSCursor(
+            image: NSImage(cgImage: image, size: NSSize(width: remote.width, height: remote.height)),
+            hotSpot: NSPoint(x: remote.hotspotX, y: remote.hotspotY)
+        )
+        cursors[remote] = cursor
+        return cursor
     }
 
     private var allowsKeyRepeat: Bool {

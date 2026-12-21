@@ -329,9 +329,13 @@ public enum RFBEncoding: Int32, Sendable {
     case fence = -312
     case continuousUpdates = -313
     /// Apple 3.889: the Mac reports its displays, and a layout change disarms push.
+    /// Apple 3.889: the pointer's position in the rectangle header, no payload.
+    case appleCursorPosition = 0x44c
     /// Apple 3.889 Adaptive: 8×8 DCT tiles, coarse first and refined after.
     case appleAdaptive = 0x3f3
     case appleDisplayInfo = 0x44d
+    /// Apple 3.889 cursor shapes: stored once by id, then re-selected.
+    case appleCursor = 0x450
     case appleDisplayLayout = 0x451
 }
 

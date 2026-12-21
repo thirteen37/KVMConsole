@@ -9,6 +9,8 @@ public final class RFBSession: KVMSession {
     public var onVideoSize: ((CGSize?) -> Void)?
     public var onFlush: (() -> Void)?
     public var onHostStatusChange: ((KVMHostStatus?) -> Void)?
+    /// The remote pointer's shape, where the server sends one (Apple Screen Sharing).
+    public var onRemoteCursor: ((RemoteCursor) -> Void)?
 
     public private(set) var state: KVMSessionState = .disconnected {
         didSet {
@@ -72,6 +74,12 @@ public final class RFBSession: KVMSession {
             },
             onRoundTrip: { [stats = renderCoordinator.stats] roundTrip in
                 stats.recordRoundTrip(roundTrip)
+            },
+            onCursor: { [weak self] cursor in
+                Task { @MainActor in
+                    guard let self, self.generation == myGeneration else { return }
+                    self.onRemoteCursor?(cursor)
+                }
             }
         )
         let mouseMoveCoalescer = MouseMoveCoalescer { report in
