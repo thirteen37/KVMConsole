@@ -41,6 +41,7 @@ public struct RFBProtocolVersion: Equatable, Sendable {
     public let minor: Int
 
     public static let v3_8 = RFBProtocolVersion(major: 3, minor: 8)
+    public static let v3_889 = RFBProtocolVersion(major: 3, minor: 889)
 
     public init(major: Int, minor: Int) {
         self.major = major
@@ -136,6 +137,9 @@ public struct RFBSessionProfile: Equatable, Sendable {
     public let usesContinuousUpdates: Bool
     public let framebufferPollInterval: TimeInterval?
     public let pixelFormat: RFBPixelFormat
+    /// Speak Apple's RFB 3.889 and arm `AutoFrameBufferUpdate` at this interval, so the
+    /// Mac pushes changes instead of answering one request per update. Nil keeps RFB 3.8.
+    public let applePushIntervalMicros: UInt32?
 
     /// Apple Screen Sharing's server only emits framebuffer updates in
     /// response to a client `FramebufferUpdateRequest`, and (verified
@@ -146,16 +150,19 @@ public struct RFBSessionProfile: Equatable, Sendable {
     /// 30 Hz did **not** lower `inputToWireArrival` (`min` shifted from
     /// 45 ms→40 ms but `p50` stayed at ~400 ms), and it overloaded the
     /// decoder (`wireToPresented` p99 went from 25 ms → 277 ms). The
-    /// floor here is the server's internal capture cadence, which
-    /// appears to live in some Apple-only encoding/auth combination we
-    /// don't speak. Stick with on-receive incremental FBURs plus the
-    /// per-keystroke echo nudge.
+    /// floor here is the server's internal capture cadence.
+    ///
+    /// Apple's own push is `AutoFrameBufferUpdate` in its RFB 3.889 dialect: the Mac
+    /// sends changes without a request per update, so an animating screen is no longer
+    /// held to one update per round trip. Paced at 33 ms rather than Apple's 0, which
+    /// zDesk measured starving input on a client slower to drain than the Mac captures.
     public static let appleScreenSharing = RFBSessionProfile(
         securityPreference: .appleScreenSharing,
         inputEchoUpdatePolicy: .keyboard(minimumInterval: 0.025, trigger: .any),
         usesContinuousUpdates: false,
         framebufferPollInterval: nil,
-        pixelFormat: .rgb565
+        pixelFormat: .rgb565,
+        applePushIntervalMicros: 33_333
     )
 
     public static let vnc = RFBSessionProfile(
@@ -167,13 +174,15 @@ public struct RFBSessionProfile: Equatable, Sendable {
         inputEchoUpdatePolicy: RFBInputEchoUpdatePolicy = .disabled,
         usesContinuousUpdates: Bool = false,
         framebufferPollInterval: TimeInterval? = nil,
-        pixelFormat: RFBPixelFormat = .bgra
+        pixelFormat: RFBPixelFormat = .bgra,
+        applePushIntervalMicros: UInt32? = nil
     ) {
         self.securityPreference = securityPreference
         self.inputEchoUpdatePolicy = inputEchoUpdatePolicy
         self.usesContinuousUpdates = usesContinuousUpdates
         self.framebufferPollInterval = framebufferPollInterval
         self.pixelFormat = pixelFormat
+        self.applePushIntervalMicros = applePushIntervalMicros
     }
 }
 
@@ -314,6 +323,9 @@ public enum RFBEncoding: Int32, Sendable {
     case lastRect = -224
     case fence = -312
     case continuousUpdates = -313
+    /// Apple 3.889: the Mac reports its displays, and a layout change disarms push.
+    case appleDisplayInfo = 0x44d
+    case appleDisplayLayout = 0x451
 }
 
 public enum RFBClientMessage {
@@ -335,6 +347,47 @@ public enum RFBClientMessage {
         for encoding in encodings {
             writer.writeInt32(encoding.rawValue)
         }
+        return writer.data
+    }
+
+    // Apple's RFB 3.889 messages, as measured by zDesk (MIT) against macOS 26.
+
+    /// `ViewerInfo` (0x21): Screen Sharing 6.1 on macOS 26.6.2, plus the server-message
+    /// bitmap Apple's viewer sends. A mis-sized body hangs the Mac.
+    public static let appleViewerInfo: Data = {
+        var bytes = [UInt8](repeating: 0, count: 66)
+        bytes[0] = 0x21
+        bytes[3] = 62
+        bytes[5] = 1
+        bytes[9] = 2
+        bytes[13] = 6
+        bytes[17] = 1
+        bytes[25] = 26
+        bytes[29] = 6
+        bytes[33] = 2
+        bytes[34] = 0xb0
+        bytes[36] = 0x0c
+        bytes[37] = 0x03
+        bytes[38] = 0x90
+        bytes[44] = 0x40
+        return Data(bytes)
+    }()
+
+    /// `SetMode` (0x0a) control.
+    public static let appleSetModeControl = Data([0x0a, 0, 0, 1])
+
+    /// `AutoFrameBufferUpdate` (0x09): the Mac pushes changes in the rectangle at most
+    /// once per interval, with no request per update. A layout change disarms it.
+    public static func appleAutoFramebufferUpdate(intervalMicros: UInt32, width: UInt16, height: UInt16) -> Data {
+        var writer = RFBByteWriter()
+        writer.writeUInt8(0x09)
+        writer.writePadding(count: 1)
+        writer.writeUInt16(1)
+        writer.writeUInt32(intervalMicros)
+        writer.writeUInt16(0)
+        writer.writeUInt16(0)
+        writer.writeUInt16(width)
+        writer.writeUInt16(height)
         return writer.data
     }
 

@@ -27,7 +27,18 @@ final class RFBLatencyTarget: LatencyTarget {
         self.displayLabel = "\(device.name) (\(device.kvmType.displayName))"
         switch device.kvmType {
         case .appleScreenSharing:
-            self.profile = .appleScreenSharing
+            // RFB_PUSH_US=off falls back to plain RFB 3.8; =<µs> sets Apple's push interval.
+            if let push = ProcessInfo.processInfo.environment["RFB_PUSH_US"] {
+                let base = RFBSessionProfile.appleScreenSharing
+                self.profile = RFBSessionProfile(
+                    securityPreference: base.securityPreference,
+                    inputEchoUpdatePolicy: base.inputEchoUpdatePolicy,
+                    pixelFormat: base.pixelFormat,
+                    applePushIntervalMicros: UInt32(push)
+                )
+            } else {
+                self.profile = .appleScreenSharing
+            }
         case .vnc:
             self.profile = .vnc
         default:
