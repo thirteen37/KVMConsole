@@ -29,6 +29,8 @@ public actor RFBClient {
 
     private var connection: NWConnection?
     private var zrleDecoder: RFBZRLEDecoder?
+    /// Apple's Adaptive tiles. It keeps its own framebuffer, which its tiles copy from.
+    private var adaptiveDecoder: RFBAppleAdaptiveDecoder?
     private var receiveTimeoutSeconds: TimeInterval?
     private var continuousUpdatesActive = false
     private var framebufferPollTask: Task<Void, Never>?
@@ -241,9 +243,10 @@ public actor RFBClient {
         if nameLength > 0 {
             _ = try await readExact(byteCount: nameLength)
         }
-        try framebuffer.resize(width: width, height: height)
-        inputSender.updateFramebufferSize(width: width, height: height)
-        onVideoSize(CGSize(width: width, height: height))
+        if appleDialect && profile.usesAppleAdaptive {
+            adaptiveDecoder = RFBAppleAdaptiveDecoder()
+        }
+        try resizeFramebuffer(width: width, height: height)
 
         if appleDialect {
             // Cleartext prelude, as Apple's viewer sends at its default encryption level.
@@ -277,6 +280,13 @@ public actor RFBClient {
         if let pollInterval = profile.framebufferPollInterval, pollInterval > 0 {
             startFramebufferPollLoop(interval: pollInterval)
         }
+    }
+
+    private func resizeFramebuffer(width: Int, height: Int) throws {
+        try framebuffer.resize(width: width, height: height)
+        adaptiveDecoder?.resize(width: width, height: height)
+        inputSender.updateFramebufferSize(width: width, height: height)
+        onVideoSize(CGSize(width: width, height: height))
     }
 
     /// `AutoFrameBufferUpdate` over the whole screen. A display layout disarms it.
@@ -344,6 +354,13 @@ public actor RFBClient {
     }
 
     private func preferredEncodings() -> [RFBEncoding] {
+        if adaptiveDecoder != nil {
+            // The Mac codes every rectangle in the first codec listed, and its tiles copy
+            // from the decoder's own framebuffer, so list nothing else that draws.
+            // ponytail: a ZRLE (lossless) rect would not reach the decoder's copy source;
+            // the Mac was not seen to send one with Adaptive listed first.
+            return [.appleAdaptive, .zrle, .lastRect, .appleDisplayLayout, .appleDisplayInfo]
+        }
         var encodings: [RFBEncoding] = [.zrle, .copyRect, .raw, .desktopSize, .lastRect, .fence]
         if profile.usesContinuousUpdates {
             encodings.append(.continuousUpdates)
@@ -452,9 +469,7 @@ public actor RFBClient {
                 // also lost their visual content here because the old buffer
                 // was deallocated by resize().
                 rectangles.removeAll(keepingCapacity: true)
-                try framebuffer.resize(width: Int(rectangle.width), height: Int(rectangle.height))
-                inputSender.updateFramebufferSize(width: Int(rectangle.width), height: Int(rectangle.height))
-                onVideoSize(CGSize(width: Int(rectangle.width), height: Int(rectangle.height)))
+                try resizeFramebuffer(width: Int(rectangle.width), height: Int(rectangle.height))
                 try await sendFullUpdateRequest(incremental: false)
                 if profile.usesContinuousUpdates {
                     // CU is bound to a rectangle; re-arm it over the new size so
@@ -470,15 +485,20 @@ public actor RFBClient {
                 }
             case RFBEncoding.lastRect.rawValue:
                 break rectangleLoop
+            case RFBEncoding.appleAdaptive.rawValue:
+                var lengthReader = RFBByteReader(try await readExact(byteCount: 4))
+                let length = Int(try lengthReader.readUInt32())
+                guard length <= 100_000_000 else {
+                    throw RFBError.malformedMessage("Adaptive rectangle of \(length) bytes")
+                }
+                rectangles.append(.adaptive(rectangle, [UInt8](try await readExact(byteCount: length))))
             case RFBEncoding.appleDisplayLayout.rawValue:
                 var lengthReader = RFBByteReader(try await readExact(byteCount: 2))
                 let payload = try await readExact(byteCount: Int(try lengthReader.readUInt16()))
                 if let reported = Self.appleLayoutFramebufferSize(payload),
                    reported != (framebuffer.width, framebuffer.height) {
                     rectangles.removeAll(keepingCapacity: true)
-                    try framebuffer.resize(width: reported.width, height: reported.height)
-                    inputSender.updateFramebufferSize(width: reported.width, height: reported.height)
-                    onVideoSize(CGSize(width: reported.width, height: reported.height))
+                    try resizeFramebuffer(width: reported.width, height: reported.height)
                 }
                 // The layout itself answers any pending request, the opening full-screen
                 // one included, so ask for the whole screen again.
@@ -491,6 +511,7 @@ public actor RFBClient {
 
         if rectangles.isEmpty { return }
 
+        var resync = false
         try framebuffer.withLockedBuffer { writer in
             for entry in rectangles {
                 switch entry {
@@ -500,8 +521,23 @@ public actor RFBClient {
                     try writer.applyCopyRect(rect: rect, sourceX: sourceX, sourceY: sourceY)
                 case .zrle(let rect, let compressedData):
                     try zrleDecoder?.apply(rect: rect, compressedData: compressedData, to: writer)
+                case .adaptive(let rect, let body):
+                    guard let decoder = adaptiveDecoder else { continue }
+                    let (x, y, w, h) = (Int(rect.x), Int(rect.y), Int(rect.width), Int(rect.height))
+                    do {
+                        if try decoder.decode(x: x, y: y, width: w, height: h, body: body) {
+                            try writer.applyRaw(rect: rect, bytes: decoder.bgraBytes(x: x, y: y, width: w, height: h))
+                        }
+                    } catch {
+                        // Later updates build on this one, so start the picture over.
+                        KVMLog.rfb.error("RFB Adaptive rectangle did not decode: \(String(describing: error), privacy: .public)")
+                        resync = true
+                    }
                 }
             }
+        }
+        if resync {
+            try await sendFullUpdateRequest(incremental: false)
         }
 
         let sampleBuffer = try framebuffer.makeSampleBuffer(wireArrivalHostTime: wireArrivalHostTime)
@@ -512,6 +548,7 @@ public actor RFBClient {
         case raw(RFBRectangle, Data)
         case copy(RFBRectangle, UInt16, UInt16)
         case zrle(RFBRectangle, Data)
+        case adaptive(RFBRectangle, [UInt8])
     }
 
     private func skipSetColourMapEntries() async throws {

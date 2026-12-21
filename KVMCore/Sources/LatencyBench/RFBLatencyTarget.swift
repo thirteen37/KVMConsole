@@ -28,13 +28,16 @@ final class RFBLatencyTarget: LatencyTarget {
         switch device.kvmType {
         case .appleScreenSharing:
             // RFB_PUSH_US=off falls back to plain RFB 3.8; =<µs> sets Apple's push interval.
-            if let push = ProcessInfo.processInfo.environment["RFB_PUSH_US"] {
+            // RFB_ADAPTIVE=off keeps ZRLE on 3.889.
+            let env = ProcessInfo.processInfo.environment
+            if env["RFB_PUSH_US"] != nil || env["RFB_ADAPTIVE"] != nil {
                 let base = RFBSessionProfile.appleScreenSharing
                 self.profile = RFBSessionProfile(
                     securityPreference: base.securityPreference,
                     inputEchoUpdatePolicy: base.inputEchoUpdatePolicy,
                     pixelFormat: base.pixelFormat,
-                    applePushIntervalMicros: UInt32(push)
+                    applePushIntervalMicros: env["RFB_PUSH_US"].map { UInt32($0) } ?? base.applePushIntervalMicros,
+                    usesAppleAdaptive: env["RFB_ADAPTIVE"] != "off"
                 )
             } else {
                 self.profile = .appleScreenSharing
