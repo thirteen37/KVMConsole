@@ -93,7 +93,7 @@ Scripts/build-developer-id.sh
 
 ## iOS TestFlight
 
-The iPad app is uploaded to TestFlight via App Store Connect using an **App Store Connect API key** and **cloud signing** (`-allowProvisioningUpdates`). There is no manually managed distribution certificate or provisioning profile — xcodebuild creates and downloads the Apple Distribution cert and App Store provisioning profile on demand from the API key.
+The iPad app is uploaded to TestFlight via App Store Connect using an **App Store Connect API key** and **cloud signing** (`-allowProvisioningUpdates`). There is no manually managed distribution certificate or provisioning profile — xcodebuild creates and downloads the Apple Distribution cert and App Store provisioning profile on demand from the API key. The archive is built unsigned; only the export step signs, with the cloud-managed distribution certificate. (Signing the archive made Xcode create a new Apple Development certificate on every fresh runner, until the account hit Apple's certificate limit.)
 
 ### One-time Apple setup
 
