@@ -140,6 +140,8 @@ public struct RFBSessionProfile: Equatable, Sendable {
     /// Speak Apple's RFB 3.889 and arm `AutoFrameBufferUpdate` at this interval, so the
     /// Mac pushes changes instead of answering one request per update. Nil keeps RFB 3.8.
     public let applePushIntervalMicros: UInt32?
+    /// On 3.889, ask for Apple's Adaptive tiles, a fraction of ZRLE's bytes.
+    public let usesAppleAdaptive: Bool
 
     /// Apple Screen Sharing's server only emits framebuffer updates in
     /// response to a client `FramebufferUpdateRequest`, and (verified
@@ -162,7 +164,8 @@ public struct RFBSessionProfile: Equatable, Sendable {
         usesContinuousUpdates: false,
         framebufferPollInterval: nil,
         pixelFormat: .rgb565,
-        applePushIntervalMicros: 33_333
+        applePushIntervalMicros: 33_333,
+        usesAppleAdaptive: true
     )
 
     public static let vnc = RFBSessionProfile(
@@ -175,7 +178,8 @@ public struct RFBSessionProfile: Equatable, Sendable {
         usesContinuousUpdates: Bool = false,
         framebufferPollInterval: TimeInterval? = nil,
         pixelFormat: RFBPixelFormat = .bgra,
-        applePushIntervalMicros: UInt32? = nil
+        applePushIntervalMicros: UInt32? = nil,
+        usesAppleAdaptive: Bool = false
     ) {
         self.securityPreference = securityPreference
         self.inputEchoUpdatePolicy = inputEchoUpdatePolicy
@@ -183,6 +187,7 @@ public struct RFBSessionProfile: Equatable, Sendable {
         self.framebufferPollInterval = framebufferPollInterval
         self.pixelFormat = pixelFormat
         self.applePushIntervalMicros = applePushIntervalMicros
+        self.usesAppleAdaptive = usesAppleAdaptive
     }
 }
 
@@ -324,6 +329,8 @@ public enum RFBEncoding: Int32, Sendable {
     case fence = -312
     case continuousUpdates = -313
     /// Apple 3.889: the Mac reports its displays, and a layout change disarms push.
+    /// Apple 3.889 Adaptive: 8×8 DCT tiles, coarse first and refined after.
+    case appleAdaptive = 0x3f3
     case appleDisplayInfo = 0x44d
     case appleDisplayLayout = 0x451
 }
