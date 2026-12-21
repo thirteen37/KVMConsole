@@ -22,6 +22,8 @@ public final class ViewerViewModel: ObservableObject {
     @Published public var showFullscreenBanner: Bool = false
     @Published public var fullscreenKeyCaptureMode: FullscreenKeyCaptureMode = .off
     @Published public var hostStatus: KVMHostStatus?
+    /// The remote pointer's shape, where the server sends one; nil until it does.
+    @Published public private(set) var remoteCursor: RemoteCursor?
     /// Frame rate, bitrate and latency for the toolbar, refreshed each second; `nil` unless streaming.
     @Published public private(set) var streamStats: StreamStatsMeter.Snapshot?
 
@@ -71,6 +73,9 @@ public final class ViewerViewModel: ObservableObject {
         }
         session.onHostStatusChange = { [weak self] status in
             self?.hostStatus = status
+        }
+        (session as? RFBSession)?.onRemoteCursor = { [weak self] cursor in
+            if self?.remoteCursor != cursor { self?.remoteCursor = cursor }
         }
 
         // Forward only scale/center changes — the body uses those to drive VideoRenderView. Other

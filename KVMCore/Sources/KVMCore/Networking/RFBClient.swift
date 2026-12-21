@@ -8,6 +8,7 @@ public actor RFBClient {
     public typealias VideoSizeHandler = @Sendable (CGSize) -> Void
     public typealias AuthenticatedHandler = @Sendable () -> Void
     public typealias RoundTripHandler = @Sendable (Duration) -> Void
+    public typealias CursorHandler = @Sendable (RemoteCursor) -> Void
 
     /// A quiet screen sends nothing, so liveness needs a probe the server must answer: a
     /// non-incremental request for one pixel. Core RFB, unlike Fence, which Apple's server
@@ -22,6 +23,8 @@ public actor RFBClient {
     private let onVideoSize: VideoSizeHandler
     private let onAuthenticated: AuthenticatedHandler
     private let onRoundTrip: RoundTripHandler
+    private let onCursor: CursorHandler
+    private var cursorCache = RFBAppleCursorCache()
     private let queue = DispatchQueue(label: "com.kvmconsole.rfb.connection")
     private let framebuffer = RFBFramebuffer()
     private let writer = RFBConnectionWriter()
@@ -31,6 +34,12 @@ public actor RFBClient {
     private var zrleDecoder: RFBZRLEDecoder?
     /// Apple's Adaptive tiles. It keeps its own framebuffer, which its tiles copy from.
     private var adaptiveDecoder: RFBAppleAdaptiveDecoder?
+
+    /// Adaptive's bytes don't depend on the pixel format, so ask for the 32 bits Apple's
+    /// viewer asks for (16 saved bandwidth only for ZRLE).
+    private var pixelFormat: RFBPixelFormat {
+        adaptiveDecoder != nil ? .bgra : profile.pixelFormat
+    }
     private var receiveTimeoutSeconds: TimeInterval?
     private var continuousUpdatesActive = false
     private var framebufferPollTask: Task<Void, Never>?
@@ -48,7 +57,8 @@ public actor RFBClient {
         onSampleBuffer: @escaping SampleBufferHandler,
         onVideoSize: @escaping VideoSizeHandler,
         onAuthenticated: @escaping AuthenticatedHandler = {},
-        onRoundTrip: @escaping RoundTripHandler = { _ in }
+        onRoundTrip: @escaping RoundTripHandler = { _ in },
+        onCursor: @escaping CursorHandler = { _ in }
     ) {
         self.device = device
         self.profile = profile
@@ -56,6 +66,7 @@ public actor RFBClient {
         self.onVideoSize = onVideoSize
         self.onAuthenticated = onAuthenticated
         self.onRoundTrip = onRoundTrip
+        self.onCursor = onCursor
         self.inputSender = RFBInputSender(inputEchoUpdatePolicy: profile.inputEchoUpdatePolicy)
     }
 
@@ -253,7 +264,7 @@ public actor RFBClient {
             try await send(RFBClientMessage.appleViewerInfo)
             try await send(RFBClientMessage.appleSetModeControl)
         }
-        try await send(RFBClientMessage.setPixelFormat(profile.pixelFormat))
+        try await send(RFBClientMessage.setPixelFormat(pixelFormat))
         try await send(RFBClientMessage.setEncodings(preferredEncodings()))
         // On 3.889 the Mac opens with a display layout, and the full-screen request
         // follows that (see `appleDisplayLayout`); asking now would fetch the screen twice.
@@ -359,14 +370,14 @@ public actor RFBClient {
             // from the decoder's own framebuffer, so list nothing else that draws.
             // ponytail: a ZRLE (lossless) rect would not reach the decoder's copy source;
             // the Mac was not seen to send one with Adaptive listed first.
-            return [.appleAdaptive, .zrle, .lastRect, .appleDisplayLayout, .appleDisplayInfo]
+            return [.appleAdaptive, .zrle, .lastRect, .appleDisplayLayout, .appleDisplayInfo, .appleCursor, .appleCursorPosition]
         }
         var encodings: [RFBEncoding] = [.zrle, .copyRect, .raw, .desktopSize, .lastRect, .fence]
         if profile.usesContinuousUpdates {
             encodings.append(.continuousUpdates)
         }
         if appleDialectNegotiated {
-            encodings += [.appleDisplayLayout, .appleDisplayInfo]
+            encodings += [.appleDisplayLayout, .appleDisplayInfo, .appleCursor, .appleCursorPosition]
         }
         return encodings
     }
@@ -439,7 +450,7 @@ public actor RFBClient {
             switch rectangle.encoding {
             case RFBEncoding.raw.rawValue:
                 let pixelCount = Int(rectangle.width) * Int(rectangle.height)
-                if profile.pixelFormat == .rgb565 {
+                if pixelFormat == .rgb565 {
                     let bytes = try await readExact(byteCount: pixelCount * 2)
                     rectangles.append(.raw(rectangle, RFBPixelFormat.bgraBytes(fromRGB565: bytes)))
                 } else {
@@ -458,7 +469,7 @@ public actor RFBClient {
                 let length = Int(try lengthReader.readUInt32())
                 let compressedData = try await readExact(byteCount: length)
                 if zrleDecoder == nil {
-                    zrleDecoder = try RFBZRLEDecoder(pixelFormat: profile.pixelFormat)
+                    zrleDecoder = try RFBZRLEDecoder(pixelFormat: pixelFormat)
                 }
                 rectangles.append(.zrle(rectangle, compressedData))
             case RFBEncoding.desktopSize.rawValue:
@@ -492,6 +503,28 @@ public actor RFBClient {
                     throw RFBError.malformedMessage("Adaptive rectangle of \(length) bytes")
                 }
                 rectangles.append(.adaptive(rectangle, [UInt8](try await readExact(byteCount: length))))
+            case RFBEncoding.appleCursor.rawValue:
+                var header = RFBByteReader(try await readExact(byteCount: 8))
+                let id = try header.readUInt32()
+                let length = Int(try header.readUInt32())
+                guard length <= 1 << 20 else {
+                    throw RFBError.malformedMessage("cursor of \(length) bytes")
+                }
+                // Each shape is its own zlib stream, so a bad one is skipped, not fatal.
+                if let cursor = cursorCache.accept(
+                    id: id,
+                    width: Int(rectangle.width),
+                    height: Int(rectangle.height),
+                    hotspotX: Int(rectangle.x),
+                    hotspotY: Int(rectangle.y),
+                    deflated: length > 0 ? try await readExact(byteCount: length) : Data()
+                ) {
+                    KVMLog.rfb.info("RFB cursor shape \(id, privacy: .public): \(cursor.width, privacy: .public)x\(cursor.height, privacy: .public)")
+                    onCursor(cursor)
+                }
+            case RFBEncoding.appleCursorPosition.rawValue:
+                // The pointer's position in the header, no payload. We draw it where it is locally.
+                break
             case RFBEncoding.appleDisplayLayout.rawValue:
                 var lengthReader = RFBByteReader(try await readExact(byteCount: 2))
                 let payload = try await readExact(byteCount: Int(try lengthReader.readUInt16()))
