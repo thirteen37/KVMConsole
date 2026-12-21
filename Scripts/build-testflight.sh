@@ -70,6 +70,9 @@ EFFECTIVE_EXPORT_OPTIONS="$BUILD_ROOT/ExportOptions-AppStore.plist"
 cp "$EXPORT_OPTIONS" "$EFFECTIVE_EXPORT_OPTIONS"
 /usr/libexec/PlistBuddy -c "Set :teamID $APPLE_TEAM_ID" "$EFFECTIVE_EXPORT_OPTIONS"
 
+# Archive unsigned and let the export sign with the cloud-managed distribution
+# certificate. Signing the archive made Xcode mint a new Apple Development
+# certificate on every fresh CI runner until the account hit Apple's limit.
 log "Archiving $SCHEME (build $BUILD_NUMBER)"
 xcodebuild archive \
   -project "$PROJECT_FILE" \
@@ -77,12 +80,7 @@ xcodebuild archive \
   -configuration "$CONFIGURATION" \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE_PATH" \
-  -allowProvisioningUpdates \
-  -authenticationKeyPath "$ASC_KEY_PATH" \
-  -authenticationKeyID "$ASC_KEY_ID" \
-  -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-  CODE_SIGN_STYLE=Automatic \
+  CODE_SIGNING_ALLOWED=NO \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
 log "Exporting and uploading to App Store Connect (TestFlight)"
