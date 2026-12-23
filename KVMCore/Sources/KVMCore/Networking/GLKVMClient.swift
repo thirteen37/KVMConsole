@@ -4,17 +4,19 @@ public enum GLKVMError: Error, LocalizedError, Equatable {
     case invalidURL
     case unexpectedStatus(Int)
     case missingAuthToken
+    case firmware(String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidURL: return "Invalid GLKVM URL."
         case .unexpectedStatus(let code): return "GLKVM returned HTTP \(code)."
         case .missingAuthToken: return "GLKVM did not return an auth cookie."
+        case .firmware(let message): return message
         }
     }
 }
 
-public actor GLKVMClient: KVMPowerControl {
+public actor GLKVMClient: KVMPowerControl, KVMFirmwareUpdater {
     private enum ATXPowerAction: String, Sendable {
         case on
         case off
@@ -29,10 +31,12 @@ public actor GLKVMClient: KVMPowerControl {
     public let device: Device
     private let session: URLSessionProtocol
     private let ownedSession: URLSession?
+    private let firmwarePollInterval: Duration
     public private(set) var authToken: String?
 
-    public init(device: Device, session: URLSessionProtocol? = nil) {
+    public init(device: Device, session: URLSessionProtocol? = nil, firmwarePollInterval: Duration = .seconds(1)) {
         self.device = device
+        self.firmwarePollInterval = firmwarePollInterval
         if let session {
             self.session = session
             self.ownedSession = nil
@@ -97,6 +101,80 @@ public actor GLKVMClient: KVMPowerControl {
     public func forceOff() async throws { try await atxPower(.forceOff) }
     public func reset() async throws { try await atxPower(.reset) }
     public func longPressPower() async throws { try await atxClick(.powerLong) }
+
+    // MARK: - Firmware
+
+    /// Asks the device to compare its firmware with GL.iNet's release channel. Like GL.iNet's
+    /// own UI, any difference counts as an update: the two sides aren't formatted for ordering.
+    public func firmwareVersions() async throws -> KVMFirmwareVersions {
+        struct Compare: Decodable {
+            let local_version: String
+            let server_version: String
+            let error: String?
+        }
+        let compare: Compare = try await firmwareRequest("GET", "/api/upgrade/compare")
+        if let error = compare.error { throw GLKVMError.firmware(error) }
+        return KVMFirmwareVersions(
+            current: compare.local_version,
+            latest: compare.server_version,
+            updateAvailable: !compare.server_version.isEmpty && compare.server_version != compare.local_version
+        )
+    }
+
+    /// Has the device download the release image, waits until it is all there, then starts the
+    /// flash. The device checks the image's signature first and reboots once flashing starts.
+    public func installFirmwareUpdate() async throws {
+        struct Progress: Decodable { let size: Int; let total_size: Int? }
+        struct Start: Decodable { let status: String; let message: String?; let stderr: String? }
+
+        let _: Progress = try await firmwareRequest("GET", "/api/upgrade/download")
+        var lastSize = -1
+        var lastProgress = ContinuousClock.now
+        while true {
+            let progress: Progress = try await firmwareRequest("GET", "/api/upgrade/download_info")
+            let total = progress.total_size ?? 0
+            if total > 0, progress.size >= total { break }
+            if progress.size != lastSize {
+                lastSize = progress.size
+                lastProgress = .now
+            } else if ContinuousClock.now - lastProgress > Self.firmwareDownloadStallLimit {
+                throw GLKVMError.firmware("The firmware download stalled.")
+            }
+            try await Task.sleep(for: firmwarePollInterval)
+        }
+
+        // No skip_verify, and save_config stays at its default of keeping the settings.
+        let start: Start = try await firmwareRequest("POST", "/api/upgrade/start")
+        guard start.status == "Upgrade started" else {
+            let reason = [start.message, start.stderr].compactMap { $0 }.first { !$0.isEmpty }
+            throw GLKVMError.firmware(reason ?? start.status)
+        }
+    }
+
+    private struct KVMDReply<R: Decodable>: Decodable { let ok: Bool; let result: R? }
+    private struct KVMDFailure: Decodable { let error_msg: String? }
+
+    private static let firmwareDownloadStallLimit: Duration = .seconds(120)
+
+    /// kvmd wraps replies in `{ok, result}`; a failure's reason is in `result.error_msg`.
+    private func firmwareRequest<T: Decodable>(_ method: String, _ path: String) async throws -> T {
+        guard let url = url(path: path) else { throw GLKVMError.invalidURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        addAuth(to: &request)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw GLKVMError.unexpectedStatus(-1) }
+        if !(200..<300).contains(http.statusCode) {
+            let failure = try? JSONDecoder().decode(KVMDReply<KVMDFailure>.self, from: data)
+            if let message = failure?.result?.error_msg { throw GLKVMError.firmware(message) }
+            throw GLKVMError.unexpectedStatus(http.statusCode)
+        }
+        guard let result = try JSONDecoder().decode(KVMDReply<T>.self, from: data).result else {
+            throw GLKVMError.firmware("GLKVM sent an empty reply to \(path).")
+        }
+        return result
+    }
 
     private func postNoBody(path: String, queryItems: [URLQueryItem]) async throws {
         guard let url = url(path: path, queryItems: queryItems) else { throw GLKVMError.invalidURL }

@@ -23,7 +23,7 @@ public enum NanoKVMError: Error, LocalizedError, Equatable {
 /// All NanoKVM responses follow `{code: Int, msg: String, data: T}` where
 /// `code == 0` means success. Field names in request bodies are lowerCamelCase
 /// JSON; the Gin backend's case-insensitive JSON binder accepts them.
-public actor NanoKVMClient {
+public actor NanoKVMClient: KVMFirmwareUpdater {
     public let device: Device
     private let session: URLSessionProtocol
     public private(set) var token: String?
@@ -41,9 +41,24 @@ public actor NanoKVMClient {
         struct Req: Encodable { let username: String; let password: String }
         struct Rsp: Decodable { let token: String }
         let encryptedPassword = try NanoKVMPasswordEncryptor.encrypt(password)
-        let rsp: Rsp = try await post("/api/auth/login", Req(username: device.username, password: encryptedPassword), authenticated: false)
-        guard !rsp.token.isEmpty else { throw NanoKVMError.serverError(code: -1, message: "empty token") }
-        self.token = rsp.token
+        let body = try JSONEncoder().encode(Req(username: device.username, password: encryptedPassword))
+        let (rsp, response): (Rsp?, HTTPURLResponse) = try await exchange(
+            method: "POST", path: "/api/auth/login", body: body, authenticated: false, timeout: 60
+        )
+        // Older firmware returns the token in `data`; newer firmware sets it only as the session
+        // cookie, which every later request and socket already sends.
+        let token = rsp?.token ?? Self.sessionCookie(in: response)
+        guard let token, !token.isEmpty else { throw NanoKVMError.missingToken }
+        self.token = token
+    }
+
+    private static func sessionCookie(in response: HTTPURLResponse) -> String? {
+        guard let url = response.url else { return nil }
+        let headers = response.allHeaderFields.reduce(into: [String: String]()) { headers, field in
+            if let key = field.key as? String, let value = field.value as? String { headers[key] = value }
+        }
+        return HTTPCookie.cookies(withResponseHeaderFields: headers, for: url)
+            .first { $0.name == "nano-kvm-token" }?.value
     }
 
     public func vmInfo() async throws -> VMInfo {
@@ -70,6 +85,27 @@ public actor NanoKVMClient {
         try await postNoData("/api/hid/paste", PasteReq(content: content, langue: language))
     }
 
+    // MARK: - Firmware
+
+    /// Asks the device to check Sipeed's update server for the latest application version.
+    public func firmwareVersions() async throws -> KVMFirmwareVersions {
+        struct Rsp: Decodable { let current: String; let latest: String }
+        let rsp: Rsp = try await get("/api/application/version")
+        let newer = rsp.latest.compare(rsp.current, options: .numeric) == .orderedDescending
+        return KVMFirmwareVersions(current: rsp.current, latest: rsp.latest, updateAvailable: newer)
+    }
+
+    /// The device downloads, verifies (SHA-512) and installs the latest application before it
+    /// answers, then restarts its service a second later.
+    public func installFirmwareUpdate() async throws {
+        let _: Empty = try await send(
+            method: "POST", path: "/api/application/update", body: nil, authenticated: true,
+            timeout: Self.firmwareInstallTimeout
+        )
+    }
+
+    private static let firmwareInstallTimeout: TimeInterval = 15 * 60
+
     // MARK: - HTTP plumbing
 
     private struct Envelope<T: Decodable>: Decodable {
@@ -95,12 +131,27 @@ public actor NanoKVMClient {
         let _: Empty = try await post(path, body)
     }
 
-    private func send<T: Decodable>(method: String, path: String, body: Data?, authenticated: Bool) async throws -> T {
+    private func send<T: Decodable>(
+        method: String, path: String, body: Data?, authenticated: Bool, timeout: TimeInterval = 60
+    ) async throws -> T {
+        let (data, _): (T?, HTTPURLResponse) = try await exchange(
+            method: method, path: path, body: body, authenticated: authenticated, timeout: timeout
+        )
+        if let data { return data }
+        // Endpoints that return no data (`OkRsp`) — synthesize an empty value of T.
+        if let empty = Empty() as? T { return empty }
+        throw NanoKVMError.decodingFailed("envelope has no `data` for required type \(T.self)")
+    }
+
+    /// One request, checked for HTTP and envelope errors; `data` is nil when the device sent none.
+    private func exchange<T: Decodable>(
+        method: String, path: String, body: Data?, authenticated: Bool, timeout: TimeInterval
+    ) async throws -> (T?, HTTPURLResponse) {
         guard
             let baseURL = device.baseURL,
             let url = URL(string: path, relativeTo: baseURL)
         else { throw NanoKVMError.invalidURL }
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -124,10 +175,7 @@ public actor NanoKVMClient {
         if envelope.code != 0 {
             throw NanoKVMError.serverError(code: envelope.code, message: envelope.msg)
         }
-        if let data = envelope.data { return data }
-        // Endpoints that return no data (`OkRsp`) — synthesize an empty value of T.
-        if let empty = Empty() as? T { return empty }
-        throw NanoKVMError.decodingFailed("envelope has no `data` for required type \(T.self)")
+        return (envelope.data, http)
     }
 }
 

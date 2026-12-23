@@ -10,6 +10,7 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 - Per-device passwords stored securely in the Apple Keychain
 - Native NanoKVM H.264 streaming with hardware-accelerated VideoToolbox decode
 - GLKVM device profiles and control path for PiKVM-style keyboard, mouse, clipboard, and ATX power controls
+- Firmware updates for NanoKVM and GL.iNet Comet: saved devices are checked in the background and badged in the Connections list when an update is available; "Check for Updates…" in a device's context menu checks on demand and installs
 - Apple Screen Sharing support over RFB with macOS account/password authentication
 - Generic VNC support over RFB with standard VNC password authentication
 - Lower-latency native video and input path than driving the KVM through a browser

@@ -10,6 +10,7 @@ public struct ConnectionManagerView: View {
     @State private var editorSavedPassword: String?
     @State private var pendingDelete: Device?
     @State private var searchQuery = ""
+    @StateObject private var firmware = FirmwareUpdateModel()
 
     private let passwordStore: PasswordStore = KeychainPasswordStore()
     private let onConnect: ((Device) -> Void)?
@@ -20,6 +21,13 @@ public struct ConnectionManagerView: View {
 
     public var body: some View {
         content
+            .sheet(item: firmwareSheetDevice) { device in
+                FirmwareUpdateView(model: firmware, device: device)
+            }
+            // Re-runs as devices are added or edited; devices already checked are skipped.
+            .task(id: devicesStore.devices) {
+                firmware.checkInBackground(devicesStore.devices)
+            }
             .frame(minWidth: 520, minHeight: 360)
             .navigationTitle("All Connections")
             .toolbar { toolbarContent }
@@ -75,6 +83,7 @@ public struct ConnectionManagerView: View {
             ForEach(filteredDevices) { device in
                 DeviceRow(
                     device: device,
+                    firmware: firmware,
                     lastConnectedText: lastConnectedString(device.lastConnectedAt),
                     onEdit: { startEdit(device) }
                 )
@@ -95,7 +104,7 @@ public struct ConnectionManagerView: View {
                 spacing: 16
             ) {
                 ForEach(filteredDevices) { device in
-                    DeviceGridCell(device: device, isSelected: selectedDeviceID == device.id)
+                    DeviceGridCell(device: device, firmware: firmware, isSelected: selectedDeviceID == device.id)
                         .contentShape(RoundedRectangle(cornerRadius: 8))
                         .onTapGesture { handleSingleTap(device) }
                         .onTapGesture(count: 2) { connect(device) }
@@ -164,6 +173,13 @@ public struct ConnectionManagerView: View {
         }
     }
 
+    private var firmwareSheetDevice: Binding<Device?> {
+        Binding(
+            get: { firmware.presentedDeviceID.flatMap { devicesStore.device(id: $0) } },
+            set: { newValue in if newValue == nil { firmware.dismiss() } }
+        )
+    }
+
     private var deleteBinding: Binding<Bool> {
         Binding(
             get: { pendingDelete != nil },
@@ -213,6 +229,9 @@ public struct ConnectionManagerView: View {
     private func contextMenu(for device: Device) -> some View {
         Button("Connect") { connect(device) }
         Button("Edit…") { startEdit(device) }
+        if device.kvmType.supportsFirmwareUpdate {
+            Button("Check for Updates…") { firmware.check(device) }
+        }
         Divider()
         Button("Delete", role: .destructive) { pendingDelete = device }
     }
@@ -244,6 +263,7 @@ private enum ConnectionListLayout: String, Hashable {
 
 private struct DeviceRow: View {
     let device: Device
+    let firmware: FirmwareUpdateModel
     let lastConnectedText: String
     let onEdit: () -> Void
 
@@ -261,6 +281,8 @@ private struct DeviceRow: View {
             }
 
             Spacer(minLength: 12)
+
+            FirmwareStatusBadge(model: firmware, device: device)
 
             Text(lastConnectedText)
                 .font(.callout)
@@ -280,6 +302,7 @@ private struct DeviceRow: View {
 
 private struct DeviceGridCell: View {
     let device: Device
+    let firmware: FirmwareUpdateModel
     let isSelected: Bool
 
     var body: some View {
@@ -305,6 +328,10 @@ private struct DeviceGridCell: View {
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.accentColor, lineWidth: 2)
                 .opacity(isSelected ? 1 : 0)
+        }
+        .overlay(alignment: .topTrailing) {
+            FirmwareStatusBadge(model: firmware, device: device)
+                .padding(8)
         }
     }
 }
