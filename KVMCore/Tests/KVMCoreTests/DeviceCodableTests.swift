@@ -17,9 +17,16 @@ final class DeviceCodableTests: XCTestCase {
         let device = try JSONDecoder().decode(Device.self, from: Data(json.utf8))
 
         XCTAssertNil(device.lastConnectedAt)
+        XCTAssertNil(device.nanoKVMBitrateKbps, "older entries stay adaptive")
         XCTAssertEqual(device.kvmType, .nanoKVMLite)
         XCTAssertEqual(device.name, "Lab")
         XCTAssertEqual(device.host, "nanokvm.local")
+    }
+
+    func test_fixedBitrateRoundTrips() throws {
+        let device = Device(name: "Lab", host: "nanokvm.local", nanoKVMBitrateKbps: 1000)
+        let decoded = try JSONDecoder().decode(Device.self, from: JSONEncoder().encode(device))
+        XCTAssertEqual(decoded.nanoKVMBitrateKbps, 1000)
     }
 
     func test_decodesKvmTypeWhenPresent() throws {

@@ -113,6 +113,17 @@ final class NanoKVMClientTests: XCTestCase {
         XCTAssertEqual(body?["value"] as? Int, 1)
     }
 
+    func test_setH264Bitrate_postsQualityInKbps() async throws {
+        let session = MockURLSession()
+        session.enqueue(.init(json: #"{"code":0,"msg":"success"}"#))
+        let (client, _) = makeClient(session)
+        try await client.setToken("tk")
+        try await client.setH264Bitrate(kbps: 500)
+        let body = try JSONSerialization.jsonObject(with: session.sent[0].httpBody!) as? [String: Any]
+        XCTAssertEqual(body?["type"] as? String, "quality")
+        XCTAssertEqual(body?["value"] as? Int, 500)
+    }
+
     // MARK: paste
 
     func test_paste_sendsContentAndLangue() async throws {

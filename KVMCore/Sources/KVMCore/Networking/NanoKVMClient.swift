@@ -57,6 +57,13 @@ public actor NanoKVMClient {
         try await postNoData("/api/vm/screen", ScreenReq(type: "type", value: 1))
     }
 
+    /// Set the H.264 encoder's bitrate. The device reads a `quality` above 100 as kbps and
+    /// applies it live by restarting its encoder (one keyframe, the socket stays open). It
+    /// clamps to 500...10000; the web UI offers 1000, 2000, 3000 and 5000.
+    public func setH264Bitrate(kbps: Int) async throws {
+        try await postNoData("/api/vm/screen", ScreenReq(type: "quality", value: kbps))
+    }
+
     /// Type a string into the remote machine via the HID paste endpoint.
     /// Limit: server enforces ~1024 chars; ~30ms per keystroke.
     public func paste(_ content: String, language: String = "en") async throws {
