@@ -31,6 +31,11 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
             try container.encode(rawValue)
         }
 
+        /// Whether the device can update its own firmware from its vendor's server.
+        public var supportsFirmwareUpdate: Bool {
+            self == .nanoKVMLite || self == .comet
+        }
+
         public var displayName: String {
             switch self {
             case .nanoKVMLite: return "NanoKVM Lite"

@@ -18,6 +18,34 @@ final class NanoKVMClientTests: XCTestCase {
         XCTAssertEqual(token, "jwt.abc.def")
     }
 
+    /// Newer firmware answers login with no `data` and hands the token over only as a cookie.
+    func test_login_takesTheTokenFromTheSessionCookieWhenDataIsEmpty() async throws {
+        let session = MockURLSession()
+        session.enqueue(.init(
+            json: #"{"code":0,"msg":"success","data":null}"#,
+            headers: [
+                "Content-Type": "application/json",
+                "Set-Cookie": "nano-kvm-token=jwt.abc.def; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict",
+            ]
+        ))
+        let (client, _) = makeClient(session)
+        try await client.login(password: "secret")
+        let token = await client.token
+        XCTAssertEqual(token, "jwt.abc.def")
+    }
+
+    func test_login_failsWhenNeitherDataNorCookieCarriesAToken() async throws {
+        let session = MockURLSession()
+        session.enqueue(.init(json: #"{"code":0,"msg":"success","data":null}"#))
+        let (client, _) = makeClient(session)
+        do {
+            try await client.login(password: "secret")
+            XCTFail("expected error")
+        } catch NanoKVMError.missingToken {
+            // OK
+        }
+    }
+
     func test_login_sendsLowercaseJSONBodyWithEncryptedPasswordToCorrectURL() async throws {
         let session = MockURLSession()
         session.enqueue(.init(json: #"{"code":0,"msg":"ok","data":{"token":"x"}}"#))
