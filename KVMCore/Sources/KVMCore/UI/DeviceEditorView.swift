@@ -24,6 +24,7 @@ public struct DeviceEditorView: View {
     @State private var showPassword: Bool = false
     @State private var videoDeviceUniqueID: String?
     @State private var serialDevicePath: String?
+    @State private var nanoKVMBitrateKbps: Int?
     #if os(macOS)
     @State private var availableVideoDevices: [AVCaptureDevice] = []
     @State private var availableSerialPorts: [USBSerialPort] = []
@@ -51,6 +52,7 @@ public struct DeviceEditorView: View {
             _kvmType = State(initialValue: .nanoKVMLite)
             _videoDeviceUniqueID = State(initialValue: nil)
             _serialDevicePath = State(initialValue: nil)
+            _nanoKVMBitrateKbps = State(initialValue: nil)
         case .edit(let device):
             _name = State(initialValue: device.name)
             _host = State(initialValue: device.host)
@@ -62,6 +64,7 @@ public struct DeviceEditorView: View {
             _kvmType = State(initialValue: device.kvmType)
             _videoDeviceUniqueID = State(initialValue: device.videoDeviceUniqueID)
             _serialDevicePath = State(initialValue: device.serialDevicePath)
+            _nanoKVMBitrateKbps = State(initialValue: device.nanoKVMBitrateKbps)
         }
     }
 
@@ -159,6 +162,20 @@ public struct DeviceEditorView: View {
                             .buttonStyle(.borderless)
                             .help(showPassword ? "Hide password" : "Show password")
                         }
+                    }
+                }
+                if kvmType == .nanoKVMLite {
+                    GridRow {
+                        Text("Bitrate")
+                        Picker("Bitrate", selection: $nanoKVMBitrateKbps) {
+                            Text("Adaptive").tag(Int?.none)
+                            ForEach(Device.nanoKVMBitrateChoices, id: \.self) { kbps in
+                                Text("\(kbps) kb/s").tag(Int?.some(kbps))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .help("Adaptive lowers the bitrate when the link can't keep up and raises it again when it can. The setting applies to everyone viewing this NanoKVM.")
                     }
                 }
             }
@@ -322,6 +339,7 @@ public struct DeviceEditorView: View {
         let resolvedHost = isUSBType ? "" : trimmedHost
         let resolvedVideoID = isUSBType ? videoDeviceUniqueID : nil
         let resolvedSerial = isUSBType ? serialDevicePath : nil
+        let resolvedBitrate = kvmType == .nanoKVMLite ? nanoKVMBitrateKbps : nil
         switch mode {
         case .add:
             return Device(
@@ -333,7 +351,8 @@ public struct DeviceEditorView: View {
                 kvmType: kvmType,
                 allowsInsecureTLS: resolvedAllowsInsecureTLS,
                 videoDeviceUniqueID: resolvedVideoID,
-                serialDevicePath: resolvedSerial
+                serialDevicePath: resolvedSerial,
+                nanoKVMBitrateKbps: resolvedBitrate
             )
         case .edit(let existing):
             return Device(
@@ -347,7 +366,8 @@ public struct DeviceEditorView: View {
                 allowsInsecureTLS: resolvedAllowsInsecureTLS,
                 lastConnectedAt: existing.lastConnectedAt,
                 videoDeviceUniqueID: resolvedVideoID,
-                serialDevicePath: resolvedSerial
+                serialDevicePath: resolvedSerial,
+                nanoKVMBitrateKbps: resolvedBitrate
             )
         }
     }

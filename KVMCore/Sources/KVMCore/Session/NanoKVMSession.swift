@@ -80,6 +80,8 @@ public final class NanoKVMSession: KVMSession {
 
         let stats = renderCoordinator.stats
         let bitrate = bitrate
+        // A bitrate fixed in the device's settings turns adaptation off.
+        let fixedKbps = configuration.device.nanoKVMBitrateKbps
         streamTask = Task { [weak self] in
             do {
                 // Login + password save stay outside the retry scope so an auth failure surfaces
@@ -109,7 +111,7 @@ public final class NanoKVMSession: KVMSession {
                         try Task.checkCancellation()
                         // So the first keyframe is already small. The device resets 500 to 3000
                         // when its stream starts, so it's set again once streaming.
-                        try? await client.setH264Bitrate(kbps: bitrate.kbps)
+                        try? await client.setH264Bitrate(kbps: fixedKbps ?? bitrate.kbps)
 
                         let controlSocket = ControlSocket(device: configuration.device, token: token)
                         try await controlSocket.connect()
@@ -182,12 +184,13 @@ public final class NanoKVMSession: KVMSession {
                         // The device resets the bitrate whenever its stream starts, and other
                         // viewers can change it, so set ours once streaming.
                         bitrate.streamStarted()
-                        Task { [kbps = bitrate.kbps] in try? await client.setH264Bitrate(kbps: kbps) }
+                        Task { [kbps = fixedKbps ?? bitrate.kbps] in try? await client.setH264Bitrate(kbps: kbps) }
                         do {
                             try decoder.decode(firstFrame)
                             try await decoder.decodeAll(from: &frameIterator) { frame in
                                 stats.recordBytes(frame.payload.count)
-                                if let arrival = frame.wireArrivalHostTime,
+                                if fixedKbps == nil,
+                                   let arrival = frame.wireArrivalHostTime,
                                    let kbps = bitrate.frame(deviceMicros: frame.timestampMicros, arrival: CMTimeGetSeconds(arrival)) {
                                     KVMLog.nanokvm.info("NanoKVM H.264 bitrate → \(kbps, privacy: .public) kbps")
                                     Task { try? await client.setH264Bitrate(kbps: kbps) }
@@ -222,7 +225,7 @@ public final class NanoKVMSession: KVMSession {
                             }
                             return
                         }
-                        if (error as? H264StreamError) == .firstFrameTimedOut {
+                        if fixedKbps == nil, (error as? H264StreamError) == .firstFrameTimedOut {
                             bitrate.streamLost()
                         }
                         if attempt >= Self.maxConnectAttempts {
@@ -273,8 +276,8 @@ public final class NanoKVMSession: KVMSession {
 
     private func reconnectAfterVideoLoss(_ configuration: KVMSessionConfiguration, generation myGeneration: Int) {
         guard generation == myGeneration else { return }
-        bitrate.streamLost()
-        KVMLog.nanokvm.info("NanoKVM video stopped mid-stream; reconnecting at \(self.bitrate.kbps, privacy: .public) kbps")
+        if configuration.device.nanoKVMBitrateKbps == nil { bitrate.streamLost() }
+        KVMLog.nanokvm.info("NanoKVM video stopped mid-stream; reconnecting at \(configuration.device.nanoKVMBitrateKbps ?? self.bitrate.kbps, privacy: .public) kbps")
         // Unlike connect(), keep the last frame, zoom and video size on screen until the new
         // stream's first frame replaces them; blanking on every reconnect is distracting.
         clearResources(cancelTask: true)
