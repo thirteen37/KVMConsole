@@ -113,8 +113,26 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
     public var serialDevicePath: String?
     /// A fixed NanoKVM H.264 bitrate, or `nil` to adapt it to the link.
     public var nanoKVMBitrateKbps: Int?
-    /// Apple Screen Sharing's High Performance mode: a virtual display streamed as HEVC.
-    public var appleHighPerformance: Bool
+    /// How an Apple Screen Sharing session runs: High Performance, Standard, or chosen
+    /// per connection.
+    public var appleScreenSharingMode: AppleScreenSharingMode
+
+    public enum AppleScreenSharingMode: String, Codable, CaseIterable, Sendable {
+        /// High Performance where the link carries it, Standard where it doesn't.
+        case automatic
+        /// A virtual display streamed as HEVC over UDP.
+        case highPerformance
+        /// RFB pixels over the session's TCP connection.
+        case standard
+
+        public var displayName: String {
+            switch self {
+            case .automatic: return "Automatic"
+            case .highPerformance: return "High Performance"
+            case .standard: return "Standard"
+            }
+        }
+    }
 
     /// The bitrates offered for a NanoKVM: the web UI's four plus the encoder's 500 floor.
     public static let nanoKVMBitrateChoices = [5000, 3000, 2000, 1000, 500]
@@ -132,7 +150,7 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         videoDeviceUniqueID: String? = nil,
         serialDevicePath: String? = nil,
         nanoKVMBitrateKbps: Int? = nil,
-        appleHighPerformance: Bool = false
+        appleScreenSharingMode: AppleScreenSharingMode = .automatic
     ) {
         self.id = id
         self.name = name
@@ -146,7 +164,7 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         self.videoDeviceUniqueID = videoDeviceUniqueID
         self.serialDevicePath = serialDevicePath
         self.nanoKVMBitrateKbps = nanoKVMBitrateKbps
-        self.appleHighPerformance = appleHighPerformance
+        self.appleScreenSharingMode = appleScreenSharingMode
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -162,6 +180,11 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         case videoDeviceUniqueID
         case serialDevicePath
         case nanoKVMBitrateKbps
+        case appleScreenSharingMode
+    }
+
+    /// Before the mode had three choices: a High Performance toggle.
+    private enum LegacyCodingKeys: String, CodingKey {
         case appleHighPerformance
     }
 
@@ -179,7 +202,14 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         videoDeviceUniqueID = try container.decodeIfPresent(String.self, forKey: .videoDeviceUniqueID)
         serialDevicePath = try container.decodeIfPresent(String.self, forKey: .serialDevicePath)
         nanoKVMBitrateKbps = try container.decodeIfPresent(Int.self, forKey: .nanoKVMBitrateKbps)
-        appleHighPerformance = try container.decodeIfPresent(Bool.self, forKey: .appleHighPerformance) ?? false
+        if let mode = try container.decodeIfPresent(AppleScreenSharingMode.self, forKey: .appleScreenSharingMode) {
+            appleScreenSharingMode = mode
+        } else {
+            // The toggle's off was only its default, so it becomes Automatic.
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            let highPerformance = try legacy.decodeIfPresent(Bool.self, forKey: .appleHighPerformance) ?? false
+            appleScreenSharingMode = highPerformance ? .highPerformance : .automatic
+        }
 
         // On origin/main `.nanoKVMUSB` was the IP-based NanoKVM type; this branch
         // repurposed it for the local Sipeed USB capture stick. Remap legacy entries —

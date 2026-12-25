@@ -131,4 +131,24 @@ final class DeviceCodableTests: XCTestCase {
 
         XCTAssertEqual(device.kvmType, .appleScreenSharing)
     }
+
+    /// The old High Performance toggle: on stays High Performance; off, or an entry from
+    /// before it, becomes Automatic, since off was only the default.
+    func test_appleScreenSharingModeComesFromTheOldToggle() throws {
+        func decoded(_ extra: String) throws -> Device {
+            let json = #"{"id":"00000000-0000-0000-0000-000000000001","name":"Mac","host":"mac","port":5900,"scheme":"http","username":"me","kvmType":"appleScreenSharing"\#(extra)}"#
+            return try JSONDecoder().decode(Device.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try decoded(#","appleHighPerformance":true"#).appleScreenSharingMode, .highPerformance)
+        XCTAssertEqual(try decoded(#","appleHighPerformance":false"#).appleScreenSharingMode, .automatic)
+        XCTAssertEqual(try decoded("").appleScreenSharingMode, .automatic)
+        XCTAssertEqual(try decoded(#","appleScreenSharingMode":"standard","appleHighPerformance":true"#).appleScreenSharingMode, .standard)
+    }
+
+    func test_appleScreenSharingModeRoundTrips() throws {
+        let device = Device(name: "Mac", host: "mac", kvmType: .appleScreenSharing, appleScreenSharingMode: .standard)
+        let decoded = try JSONDecoder().decode(Device.self, from: JSONEncoder().encode(device))
+        XCTAssertEqual(decoded.appleScreenSharingMode, .standard)
+    }
+
 }

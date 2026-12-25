@@ -123,4 +123,53 @@ final class RFBAppleMediaSessionTests: XCTestCase {
         XCTAssertFalse(session.isSilent(at: at(15_000)), "the Mac's report counts")
         XCTAssertTrue(session.isSilent(at: at(20_500)))
     }
+
+    /// Packets arriving and no picture coming of them for seconds: the link loses more than
+    /// a refresh or keyframe can mend.
+    func test_aStreamThatNeverGetsAPictureThroughIsOverwhelmed() throws {
+        let session = try RFBAppleMediaSession(offers: offers, epoch: epoch)
+        session.offered(width: 1600, height: 1000, at: at(0))
+        XCTAssertNotNil(session.received(video: try packet(1, idr), at: at(100)))
+        var sequence: UInt16 = 3 // 2 was lost
+        for ms in stride(from: 200, through: 4_000, by: 100) {
+            _ = session.received(video: try packet(sequence, trail, timestamp: UInt32(ms * 24)), at: at(ms))
+            sequence += 2
+        }
+        XCTAssertNil(session.overwhelmed(at: at(4_000)))
+        for ms in stride(from: 4_100, through: 4_300, by: 100) {
+            _ = session.received(video: try packet(sequence, trail, timestamp: UInt32(ms * 24)), at: at(ms))
+            sequence += 2
+        }
+        XCTAssertNotNil(session.overwhelmed(at: at(4_300)))
+    }
+
+    /// A still screen sends nothing, which says nothing about the link.
+    func test_aStillScreenIsNotOverwhelmed() throws {
+        let session = try RFBAppleMediaSession(offers: offers, epoch: epoch)
+        session.offered(width: 1600, height: 1000, at: at(0))
+        XCTAssertNotNil(session.received(video: try packet(1, idr), at: at(100)))
+        XCTAssertNil(session.overwhelmed(at: at(60_000)))
+    }
+
+    /// Pictures arriving later and later: a queue building on the way, which the Mac's
+    /// rate floor of 20 Mbit/s can't come down under.
+    func test_aGrowingQueueIsOverwhelmed() throws {
+        let session = try RFBAppleMediaSession(offers: offers, epoch: epoch)
+        session.offered(width: 1600, height: 1000, at: at(0))
+        var sequence: UInt16 = 1
+        func picture(_ n: Int, queued: Int) throws {
+            _ = session.received(video: try packet(sequence, n == 0 ? idr : trail, timestamp: UInt32(n * 800)), at: at(n * 100 / 3 + queued))
+            sequence += 1
+        }
+        for n in 0..<300 { try picture(n, queued: 0) }
+        XCTAssertNil(session.overwhelmed(at: at(10_000)))
+        // 40 ms more queued each picture: past half a second within a second, then held there.
+        var n = 300
+        while n * 100 / 3 < 15_000 {
+            try picture(n, queued: min(700, (n - 299) * 40))
+            n += 1
+        }
+        XCTAssertNotNil(session.overwhelmed(at: at(15_000)))
+    }
+
 }

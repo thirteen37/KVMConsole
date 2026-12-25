@@ -18,7 +18,12 @@ public final class RFBSession: KVMSession {
         }
     }
 
-    private let profile: RFBSessionProfile
+    /// The device's mode; `profile` is what the connection runs, which Automatic's
+    /// fallback swaps for Standard.
+    private let baseProfile: RFBSessionProfile
+    private var profile: RFBSessionProfile
+    /// Shared by every viewer, so a fallback holds across windows and reconnects.
+    private static var automaticModeMemory = RFBAutomaticModeMemory()
     private let passwordStore: PasswordStore
     private let renderCoordinator: SampleBufferRenderCoordinator
     private var client: RFBClient?
@@ -36,6 +41,7 @@ public final class RFBSession: KVMSession {
         passwordStore: PasswordStore = KeychainPasswordStore(),
         renderCoordinator: SampleBufferRenderCoordinator = SampleBufferRenderCoordinator()
     ) {
+        self.baseProfile = profile
         self.profile = profile
         self.passwordStore = passwordStore
         self.renderCoordinator = renderCoordinator
@@ -58,6 +64,9 @@ public final class RFBSession: KVMSession {
         generation &+= 1
         let myGeneration = generation
         state = .connecting
+        profile = baseProfile.starting(
+            fellBackRecently: Self.automaticModeMemory.fellBackRecently(configuration.device.id)
+        )
 
         let client = RFBClient(
             device: configuration.device,
@@ -112,6 +121,8 @@ public final class RFBSession: KVMSession {
                         self.clearResources(cancelTask: false)
                     } else if error as? RFBError == .stalled {
                         self.reconnectAfterStall(configuration)
+                    } else if case .highPerformanceFallback(let reason)? = error as? RFBError {
+                        self.fallBackToStandard(configuration, because: reason)
                     } else {
                         self.finishWithError(error)
                     }
@@ -142,7 +153,7 @@ public final class RFBSession: KVMSession {
     }
 
     public func setWindowSize(_ size: CGSize, scale: CGFloat) {
-        guard profile.usesAppleHighPerformance else { return }
+        guard baseProfile.usesAppleHighPerformance else { return }
         windowSize = (size, scale)
         windowSizeTask?.cancel()
         windowSizeTask = Task { [weak self] in
@@ -155,6 +166,15 @@ public final class RFBSession: KVMSession {
     /// Keeps the last frame (no `onFlush`) so the viewer can dim it while we reconnect.
     private func reconnectAfterStall(_ configuration: KVMSessionConfiguration) {
         KVMLog.rfb.info("RFB server stalled; reconnecting")
+        clearResources(cancelTask: false)
+        start(configuration)
+    }
+
+    /// Automatic gave way: Standard from now, and for a while on this device's next
+    /// connections, in any window.
+    private func fallBackToStandard(_ configuration: KVMSessionConfiguration, because reason: String) {
+        KVMLog.rfb.info("RFB Automatic: High Performance gave way to Standard: \(reason, privacy: .public)")
+        Self.automaticModeMemory.fellBack(configuration.device.id)
         clearResources(cancelTask: false)
         start(configuration)
     }

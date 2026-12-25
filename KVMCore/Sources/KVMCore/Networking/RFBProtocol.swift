@@ -13,6 +13,8 @@ public enum RFBError: Error, LocalizedError, Equatable {
     /// The Mac's media-stream error (message 3).
     case mediaStreamRefused(kind: UInt32, subCode: UInt32)
     case mediaStreamUnreachable(String)
+    /// Automatic is giving way to Standard, for the reason given.
+    case highPerformanceFallback(String)
 
     public var errorDescription: String? {
         switch self {
@@ -39,8 +41,22 @@ public enum RFBError: Error, LocalizedError, Equatable {
             return "Another viewer is using High Performance mode on this Mac. Close it, or connect in Standard mode."
         case .mediaStreamRefused(let kind, let subCode):
             return "The Mac refused the High Performance stream (error \(kind).\(subCode))."
+        case .highPerformanceFallback(let reason):
+            return "High Performance gave way to Standard: \(reason)."
         case .mediaStreamUnreachable(let reason):
             return "Could not open the High Performance stream: \(reason). Connect in Standard mode."
+        }
+    }
+}
+
+extension RFBError {
+    /// Why the High Performance stream failed, when this error is the stream's.
+    var mediaStreamReason: String? {
+        switch self {
+        case .mediaStreamUnreachable(let reason): return reason
+        case .mediaStreamRefused(1, 1): return "another viewer is using it on this Mac"
+        case .mediaStreamRefused(let kind, let subCode): return "the Mac refused it (error \(kind).\(subCode))"
+        default: return nil
         }
     }
 }
@@ -154,6 +170,9 @@ public struct RFBSessionProfile: Equatable, Sendable {
     /// On 3.889, Apple's High Performance mode: a virtual display, and its picture and
     /// sound as a media stream rather than RFB pixels.
     public let usesAppleHighPerformance: Bool
+    /// Automatic's High Performance: when the link can't carry it, the session ends with
+    /// `highPerformanceFallback`, and starts again in Standard.
+    public let fallsBackToStandard: Bool
 
     /// Apple Screen Sharing's server only emits framebuffer updates in
     /// response to a client `FramebufferUpdateRequest`, and (verified
@@ -188,6 +207,30 @@ public struct RFBSessionProfile: Equatable, Sendable {
         usesAppleHighPerformance: true
     )
 
+    /// Automatic: High Performance, giving way to Standard when the link can't carry it.
+    public static let appleAutomatic = RFBSessionProfile(
+        securityPreference: .appleScreenSharing,
+        inputEchoUpdatePolicy: .disabled,
+        applePushIntervalMicros: 33_333,
+        usesAppleHighPerformance: true,
+        fallsBackToStandard: true
+    )
+
+    public static func apple(_ mode: Device.AppleScreenSharingMode) -> RFBSessionProfile {
+        switch mode {
+        case .automatic: return .appleAutomatic
+        case .highPerformance: return .appleHighPerformance
+        case .standard: return .appleScreenSharing
+        }
+    }
+
+    /// The profile a connection starts with: Automatic starts in Standard for a while after
+    /// giving way, so the Mac's windows aren't moved to the virtual display and back on
+    /// every reconnect.
+    public func starting(fellBackRecently: Bool) -> RFBSessionProfile {
+        fallsBackToStandard && fellBackRecently ? .appleScreenSharing : self
+    }
+
     public static let vnc = RFBSessionProfile(
         securityPreference: .vnc
     )
@@ -200,7 +243,8 @@ public struct RFBSessionProfile: Equatable, Sendable {
         pixelFormat: RFBPixelFormat = .bgra,
         applePushIntervalMicros: UInt32? = nil,
         usesAppleAdaptive: Bool = false,
-        usesAppleHighPerformance: Bool = false
+        usesAppleHighPerformance: Bool = false,
+        fallsBackToStandard: Bool = false
     ) {
         self.securityPreference = securityPreference
         self.inputEchoUpdatePolicy = inputEchoUpdatePolicy
@@ -210,6 +254,7 @@ public struct RFBSessionProfile: Equatable, Sendable {
         self.applePushIntervalMicros = applePushIntervalMicros
         self.usesAppleAdaptive = usesAppleAdaptive
         self.usesAppleHighPerformance = usesAppleHighPerformance
+        self.fallsBackToStandard = fallsBackToStandard
     }
 }
 

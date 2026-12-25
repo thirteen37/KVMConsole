@@ -114,7 +114,11 @@ public actor RFBClient {
         } catch {
             receiveTimeoutSeconds = nil
             close()
-            throw mediaFailure ?? (stalled ? RFBError.stalled : error)
+            let failure = mediaFailure ?? (stalled ? RFBError.stalled : error)
+            if profile.fallsBackToStandard, let reason = (failure as? RFBError)?.mediaStreamReason {
+                throw RFBError.highPerformanceFallback(reason)
+            }
+            throw failure
         }
     }
 
@@ -224,10 +228,15 @@ public actor RFBClient {
         }
         // Apple's dialect only to a server that offers it (Apple's viewer sends 3.3 elsewhere).
         let appleDialect = profile.applePushIntervalMicros != nil && serverVersion == .v3_889
+        let versionSentAt = ContinuousClock.now
         try await send((appleDialect ? RFBProtocolVersion.v3_889 : .v3_8).wireData)
         appleDialectNegotiated = appleDialect
 
         let securityTypeCount = Int(try await readExact(byteCount: 1)[0])
+        // The version out and the security types back: one round trip. Logged, not acted on:
+        // over Tailscale the first exchange often takes the relay before the direct path.
+        let roundTrip = versionSentAt.duration(to: .now)
+        KVMLog.rfb.info("RFB handshake round trip \(Int(roundTrip.seconds * 1000), privacy: .public) ms")
         if securityTypeCount == 0 {
             let reason = try await readReasonString()
             throw RFBError.authenticationFailed(reason)
@@ -314,6 +323,10 @@ public actor RFBClient {
             ))
             KVMLog.rfb.info("RFB High Performance: virtual display requested")
         } else {
+            if profile.fallsBackToStandard {
+                // Standard's own profile draws Adaptive tiles, which this one doesn't ask for.
+                throw RFBError.highPerformanceFallback("the session isn't encrypted, and the stream's keys would cross in the clear")
+            }
             if profile.usesAppleHighPerformance {
                 KVMLog.rfb.info("RFB High Performance needs an encrypted session; using Standard")
             }
@@ -737,7 +750,8 @@ public actor RFBClient {
         }
         mediaReceiver = try RFBAppleMediaReceiver(
             offers: mediaOffers, mac: mac, ports: (audio, video), output: onSampleBuffer,
-            onSilence: { [weak self] in Task { await self?.mediaFellSilent(port: video) } }
+            onSilence: { [weak self] in Task { await self?.mediaFellSilent(port: video) } },
+            onOverwhelmed: { [weak self] reason in Task { await self?.mediaOverwhelmed(reason) } }
         )
     }
 
@@ -771,6 +785,14 @@ public actor RFBClient {
     private func mediaFellSilent(port: UInt16) {
         KVMLog.rfb.error("RFB High Performance stream silent on UDP \(port, privacy: .public)")
         mediaFailure = .mediaStreamUnreachable("nothing arrived on UDP port \(port); a firewall may be blocking it")
+        close()
+    }
+
+    /// Automatic gives way; High Performance chosen by hand carries on.
+    private func mediaOverwhelmed(_ reason: String) {
+        KVMLog.rfb.error("RFB High Performance link overwhelmed: \(reason, privacy: .public)")
+        guard profile.fallsBackToStandard else { return }
+        mediaFailure = .highPerformanceFallback(reason)
         close()
     }
 
