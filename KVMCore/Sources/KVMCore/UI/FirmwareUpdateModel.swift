@@ -54,18 +54,12 @@ public final class FirmwareUpdateModel: ObservableObject {
         statuses[device.id]
     }
 
-    /// Checks each device that can update and hasn't been checked yet. Nothing is shown unless an
-    /// update turns up; an unreachable device or one with no saved password is skipped quietly.
+    /// Checks each device that can update and hasn't been checked yet, without opening the sheet.
+    /// The row shows the outcome: a badge for an update, a warning for a check that failed.
     public func checkInBackground(_ devices: [Device]) {
         for device in devices where device.kvmType.supportsFirmwareUpdate
             && statuses[device.id] == nil && tasks[device.id] == nil {
-            run(device) { model in
-                do {
-                    model.statuses[device.id] = try await model.check(device)
-                } catch {
-                    model.statuses[device.id] = nil
-                }
-            }
+            startCheck(device)
         }
     }
 
@@ -74,13 +68,7 @@ public final class FirmwareUpdateModel: ObservableObject {
         presentedDeviceID = device.id
         guard !isBusy(device) else { return }
         statuses[device.id] = .checking
-        run(device) { model in
-            do {
-                model.statuses[device.id] = try await model.check(device)
-            } catch {
-                model.statuses[device.id] = .failed(error.localizedDescription)
-            }
-        }
+        startCheck(device)
     }
 
     /// Opens the firmware sheet on what is already known, as the row's badge does.
@@ -88,16 +76,25 @@ public final class FirmwareUpdateModel: ObservableObject {
         presentedDeviceID = device.id
     }
 
+    /// Starts the update and closes the sheet, so the other devices stay usable while it runs;
+    /// the row shows a spinner, then a warning if it fails.
     public func install(_ device: Device) {
         guard case .available(let versions) = statuses[device.id] else { return }
         statuses[device.id] = .installing(versions)
+        presentedDeviceID = nil
         run(device) { model in
+            let updater: any KVMFirmwareUpdater
             do {
-                let updater = try await model.connect(device)
-                defer { Task { await updater.close() } }
+                updater = try await model.connect(device)
+            } catch {
+                model.statuses[device.id] = Self.loginFailed(device, error)
+                return
+            }
+            defer { Task { await updater.close() } }
+            do {
                 try await updater.installFirmwareUpdate()
             } catch {
-                model.statuses[device.id] = .failed(error.localizedDescription)
+                model.statuses[device.id] = .failed("\(device.name) couldn't install the update: \(error.localizedDescription)")
                 return
             }
             model.statuses[device.id] = .restarting
@@ -127,11 +124,38 @@ public final class FirmwareUpdateModel: ObservableObject {
         }
     }
 
-    private func check(_ device: Device) async throws -> FirmwareUpdateStatus {
-        let updater = try await connect(device)
+    private func startCheck(_ device: Device) {
+        run(device) { model in
+            model.statuses[device.id] = await model.check(device)
+        }
+    }
+
+    /// Each failure names the step it happened in: a bare "timed out" can't tell an unreachable
+    /// device from one that can't reach its vendor's update server.
+    private func check(_ device: Device) async -> FirmwareUpdateStatus {
+        let updater: any KVMFirmwareUpdater
+        do {
+            updater = try await connect(device)
+        } catch {
+            return Self.loginFailed(device, error)
+        }
         defer { Task { await updater.close() } }
-        let versions = try await updater.firmwareVersions()
-        return versions.updateAvailable ? .available(versions) : .upToDate(versions)
+        do {
+            let versions = try await updater.firmwareVersions()
+            return versions.updateAvailable ? .available(versions) : .upToDate(versions)
+        } catch let error as URLError where error.code == .timedOut {
+            return .failed("\(device.name) didn't answer the update check in time. It asks \(Self.vendor(of: device))'s update server, so make sure it can reach the internet.")
+        } catch {
+            return .failed("\(device.name) couldn't check for updates: \(error.localizedDescription)")
+        }
+    }
+
+    private static func loginFailed(_ device: Device, _ error: Error) -> FirmwareUpdateStatus {
+        .failed("Couldn't log in to \(device.name): \(error.localizedDescription)")
+    }
+
+    private static func vendor(of device: Device) -> String {
+        device.kvmType == .comet ? "GL.iNet" : "Sipeed"
     }
 
     // ponytail: fixed-interval polling; the device sends no "back up" signal to wait on.

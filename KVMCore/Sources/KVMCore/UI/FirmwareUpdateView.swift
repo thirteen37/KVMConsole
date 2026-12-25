@@ -39,11 +39,9 @@ struct FirmwareUpdateView: View {
         case .finished(let versions):
             Text("The device is back online, running \(versions.current).")
         case .failed(let message):
-            Text("That didn't work.")
             Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -72,7 +70,8 @@ struct FirmwareUpdateView: View {
     }
 }
 
-/// A row's firmware indicator: a badge when an update is waiting, a spinner while one runs.
+/// A row's firmware indicator: a badge when an update is waiting, a spinner while one runs, a
+/// warning when a check or update failed.
 struct FirmwareStatusBadge: View {
     @ObservedObject var model: FirmwareUpdateModel
     let device: Device
@@ -94,6 +93,14 @@ struct FirmwareStatusBadge: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("Updating \(device.name)'s firmware")
             .help("Updating firmware")
+        case .failed(let message):
+            Button { model.present(device) } label: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.yellow)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Firmware check failed for \(device.name)")
+            .help("Firmware check failed: \(message)")
         default:
             EmptyView()
         }
