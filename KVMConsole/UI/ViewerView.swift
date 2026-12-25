@@ -42,6 +42,7 @@ struct ViewerView: View {
     @State private var window: NSWindow?
     @State private var coordinator: FullscreenKeyCaptureCoordinator?
     @State private var toolbarHideTask: Task<Void, Never>?
+    @State private var videoAreaSize: CGSize = .zero
     /// App-wide: the host cursor in H.264 video lags a full round trip behind the mouse.
     @AppStorage("showsLocalCursor") private var showsLocalCursor = true
 
@@ -102,6 +103,10 @@ struct ViewerView: View {
                 videoSize: model.videoSize
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                videoAreaSize = size
+                reportWindowSize()
+            }
 
             if model.isReconnecting {
                 StaleFrameOverlay()
@@ -456,10 +461,26 @@ struct ViewerView: View {
         }
     }
 
+    /// The size High Performance sizes the Mac's virtual display to. A full screen's toolbar
+    /// comes and goes over it, and each change would restart the stream, so there it is the
+    /// screen below the camera housing.
+    private func reportWindowSize() {
+        var size = videoAreaSize
+        if model.isFullscreen, let screen = window?.screen {
+            let insets = screen.safeAreaInsets
+            size = CGSize(
+                width: screen.frame.width - insets.left - insets.right,
+                height: screen.frame.height - insets.top - insets.bottom
+            )
+        }
+        model.setWindowSize(size, scale: window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+    }
+
     private func handleEnterFullScreen() {
         guard let window else { return }
         window.toolbar?.isVisible = false
         model.isFullscreen = true
+        reportWindowSize()
         let coord = FullscreenKeyCaptureCoordinator(
             isCapturing: { [model] in model.isKeyboardCaptureEnabled },
             allowsKeyRepeat: allowsKeyRepeat,
@@ -481,6 +502,7 @@ struct ViewerView: View {
         toolbarHideTask = nil
         window?.toolbar?.isVisible = true
         model.isFullscreen = false
+        reportWindowSize()
         model.clearFullscreenBanner()
     }
 

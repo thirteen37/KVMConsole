@@ -113,6 +113,8 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
     public var serialDevicePath: String?
     /// A fixed NanoKVM H.264 bitrate, or `nil` to adapt it to the link.
     public var nanoKVMBitrateKbps: Int?
+    /// Apple Screen Sharing's High Performance mode: a virtual display streamed as HEVC.
+    public var appleHighPerformance: Bool
 
     /// The bitrates offered for a NanoKVM: the web UI's four plus the encoder's 500 floor.
     public static let nanoKVMBitrateChoices = [5000, 3000, 2000, 1000, 500]
@@ -129,7 +131,8 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         lastConnectedAt: Date? = nil,
         videoDeviceUniqueID: String? = nil,
         serialDevicePath: String? = nil,
-        nanoKVMBitrateKbps: Int? = nil
+        nanoKVMBitrateKbps: Int? = nil,
+        appleHighPerformance: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -143,6 +146,7 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         self.videoDeviceUniqueID = videoDeviceUniqueID
         self.serialDevicePath = serialDevicePath
         self.nanoKVMBitrateKbps = nanoKVMBitrateKbps
+        self.appleHighPerformance = appleHighPerformance
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -158,6 +162,7 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         case videoDeviceUniqueID
         case serialDevicePath
         case nanoKVMBitrateKbps
+        case appleHighPerformance
     }
 
     public init(from decoder: Decoder) throws {
@@ -174,6 +179,7 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         videoDeviceUniqueID = try container.decodeIfPresent(String.self, forKey: .videoDeviceUniqueID)
         serialDevicePath = try container.decodeIfPresent(String.self, forKey: .serialDevicePath)
         nanoKVMBitrateKbps = try container.decodeIfPresent(Int.self, forKey: .nanoKVMBitrateKbps)
+        appleHighPerformance = try container.decodeIfPresent(Bool.self, forKey: .appleHighPerformance) ?? false
 
         // On origin/main `.nanoKVMUSB` was the IP-based NanoKVM type; this branch
         // repurposed it for the local Sipeed USB capture stick. Remap legacy entries —

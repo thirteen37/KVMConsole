@@ -10,6 +10,9 @@ public enum RFBError: Error, LocalizedError, Equatable {
     case timeout(String)
     case connectionClosed
     case stalled
+    /// The Mac's media-stream error (message 3).
+    case mediaStreamRefused(kind: UInt32, subCode: UInt32)
+    case mediaStreamUnreachable(String)
 
     public var errorDescription: String? {
         switch self {
@@ -32,6 +35,12 @@ public enum RFBError: Error, LocalizedError, Equatable {
             return "The RFB connection closed."
         case .stalled:
             return "The RFB server stopped responding."
+        case .mediaStreamRefused(1, 1):
+            return "Another viewer is using High Performance mode on this Mac. Close it, or connect in Standard mode."
+        case .mediaStreamRefused(let kind, let subCode):
+            return "The Mac refused the High Performance stream (error \(kind).\(subCode))."
+        case .mediaStreamUnreachable(let reason):
+            return "Could not open the High Performance stream: \(reason). Connect in Standard mode."
         }
     }
 }
@@ -142,6 +151,9 @@ public struct RFBSessionProfile: Equatable, Sendable {
     public let applePushIntervalMicros: UInt32?
     /// On 3.889, ask for Apple's Adaptive tiles, a fraction of ZRLE's bytes.
     public let usesAppleAdaptive: Bool
+    /// On 3.889, Apple's High Performance mode: a virtual display, and its picture and
+    /// sound as a media stream rather than RFB pixels.
+    public let usesAppleHighPerformance: Bool
 
     /// Apple Screen Sharing's server only emits framebuffer updates in
     /// response to a client `FramebufferUpdateRequest`, and (verified
@@ -168,6 +180,14 @@ public struct RFBSessionProfile: Equatable, Sendable {
         usesAppleAdaptive: true
     )
 
+    /// High Performance: the Mac sends no RFB pixels, so neither Adaptive nor ZRLE is drawn.
+    public static let appleHighPerformance = RFBSessionProfile(
+        securityPreference: .appleScreenSharing,
+        inputEchoUpdatePolicy: .disabled,
+        applePushIntervalMicros: 33_333,
+        usesAppleHighPerformance: true
+    )
+
     public static let vnc = RFBSessionProfile(
         securityPreference: .vnc
     )
@@ -179,7 +199,8 @@ public struct RFBSessionProfile: Equatable, Sendable {
         framebufferPollInterval: TimeInterval? = nil,
         pixelFormat: RFBPixelFormat = .bgra,
         applePushIntervalMicros: UInt32? = nil,
-        usesAppleAdaptive: Bool = false
+        usesAppleAdaptive: Bool = false,
+        usesAppleHighPerformance: Bool = false
     ) {
         self.securityPreference = securityPreference
         self.inputEchoUpdatePolicy = inputEchoUpdatePolicy
@@ -188,6 +209,7 @@ public struct RFBSessionProfile: Equatable, Sendable {
         self.pixelFormat = pixelFormat
         self.applePushIntervalMicros = applePushIntervalMicros
         self.usesAppleAdaptive = usesAppleAdaptive
+        self.usesAppleHighPerformance = usesAppleHighPerformance
     }
 }
 
@@ -333,6 +355,9 @@ public enum RFBEncoding: Int32, Sendable {
     case appleCursorPosition = 0x44c
     /// Apple 3.889 Adaptive: 8×8 DCT tiles, coarse first and refined after.
     case appleAdaptive = 0x3f3
+    /// Apple 3.889 High Performance: the picture comes as a media stream, and the Mac's
+    /// replies to its negotiation as rectangles of this encoding.
+    case appleMediaStream = 1010
     case appleDisplayInfo = 0x44d
     /// Apple 3.889 cursor shapes: stored once by id, then re-selected.
     case appleCursor = 0x450
@@ -387,8 +412,61 @@ public enum RFBClientMessage {
     /// `SetMode` (0x0a) control.
     public static let appleSetModeControl = Data([0x0a, 0, 0, 1])
 
+    /// `SetEncryption` (0x12) command 1, AES-128: the Mac draws a key and sends the rekey.
+    /// Apple's viewer's bytes verbatim.
+    public static let appleSetEncryptionStart = Data([0x12, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1])
+    /// `SetEncryption` command 2, argument 1: the Mac decrypts what it receives after the rekey.
+    public static let appleDecryptInbound = Data([0x12, 0, 0, 2, 0, 1, 0, 0])
+
     /// `AutoFrameBufferUpdate` (0x09): the Mac pushes changes in the rectangle at most
     /// once per interval, with no request per update. A layout change disarms it.
+    /// `SetDisplayConfiguration` (`0x1d`) for one virtual display, with Apple's viewer's
+    /// five-mode table: mode 0 is the one asked for, and the presets reach the 3840×2160
+    /// maximum, which caps every later resize. The Mac creates no display without a
+    /// physical size, given at 264 dpi. `dynamic` turns on dynamic resolution; Apple's
+    /// viewer opens without it.
+    static func appleSetDisplayConfiguration(
+        pixels: (width: Int, height: Int), points: (width: Int, height: Int), dynamic: Bool
+    ) -> Data {
+        let modes = [(pixels.width, pixels.height, points.width, points.height),
+                     (2880, 1800, 1440, 900), (3840, 2160, 1920, 1080),
+                     (2880, 1620, 1440, 810), (2624, 1696, 1312, 848)]
+        let maxWidth = modes.map(\.0).max()!, maxHeight = modes.map(\.1).max()!
+        let descriptorLength = 0x9c + modes.count * 0x1c
+        var writer = RFBByteWriter()
+        writer.writeUInt8(0x1d)
+        writer.writePadding(count: 1)
+        writer.writeUInt16(UInt16(8 + descriptorLength))
+        writer.writeUInt16(1) // version
+        writer.writeUInt16(1) // displays
+        writer.writeUInt32(0)
+        writer.writeUInt16(UInt16(descriptorLength))
+        var name = Data("Screen Sharing Virtual Display".utf8)
+        name.count = 120
+        writer.writeData(name)
+        writer.writeUInt32(dynamic ? 1 : 0)
+        writer.writeUInt32(0) // display type
+        let millimetres = { (pixels: Int) in Float(Double(pixels) * 25.4 / 264).bitPattern }
+        writer.writeUInt32(millimetres(maxWidth))
+        writer.writeUInt32(millimetres(maxHeight))
+        writer.writeUInt32(UInt32(maxWidth))
+        writer.writeUInt32(UInt32(maxHeight))
+        writer.writeUInt16(0) // current mode
+        writer.writeUInt16(0) // preferred mode
+        writer.writeUInt32(7) // rotations, as captured
+        writer.writeUInt16(UInt16(modes.count))
+        for (pixelWidth, pixelHeight, pointWidth, pointHeight) in modes {
+            for value in [pixelWidth, pixelHeight, pointWidth, pointHeight] {
+                writer.writeUInt32(UInt32(value))
+            }
+            let refresh = Double(60).bitPattern
+            writer.writeUInt32(UInt32(refresh >> 32))
+            writer.writeUInt32(UInt32(truncatingIfNeeded: refresh))
+            writer.writeUInt32(0) // mode flags
+        }
+        return writer.data
+    }
+
     public static func appleAutoFramebufferUpdate(intervalMicros: UInt32, width: UInt16, height: UInt16) -> Data {
         var writer = RFBByteWriter()
         writer.writeUInt8(0x09)

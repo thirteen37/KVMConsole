@@ -54,6 +54,22 @@ public enum RFBAuthentication {
         serverPublicKey: Data,
         privateKey suppliedPrivateKey: Data?
     ) throws -> Data {
+        try appleDiffieHellmanExchange(
+            username: username, password: password, generator: generator,
+            modulus: modulus, serverPublicKey: serverPublicKey, privateKey: suppliedPrivateKey
+        ).response
+    }
+
+    /// The response, and the key that encrypted it: MD5 of the shared secret, which the
+    /// record layer's rekey is wrapped under.
+    static func appleDiffieHellmanExchange(
+        username: String,
+        password: String,
+        generator: UInt16,
+        modulus: Data,
+        serverPublicKey: Data,
+        privateKey suppliedPrivateKey: Data? = nil
+    ) throws -> (response: Data, wrapKey: Data) {
         guard modulus.count == serverPublicKey.count, !modulus.isEmpty else {
             throw RFBError.malformedMessage("invalid Apple DH key material")
         }
@@ -80,7 +96,7 @@ public enum RFBAuthentication {
         var response = Data()
         response.append(encryptedCredentials)
         response.append(publicNumber.bigEndianData(paddedTo: modulus.count))
-        return response
+        return (response, aesKey)
     }
 
     private static func desECBEncrypt(_ data: Data, key: Data) throws -> Data {

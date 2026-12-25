@@ -186,6 +186,11 @@ public final class ViewerViewModel: ObservableObject {
     /// A button or key held when capture is switched off would otherwise stay pressed on the host
     /// forever: every later report — including the release itself — is dropped by the guard above.
     /// Only pass reports that clear held state.
+    /// The video area's size, in points on a screen of `scale`.
+    public func setWindowSize(_ size: CGSize, scale: CGFloat) {
+        (session as? RFBSession)?.setWindowSize(size, scale: scale)
+    }
+
     public func sendInputRelease(mouse report: HIDMouseAbsoluteReport) {
         session.sendMouseReport(report)
     }

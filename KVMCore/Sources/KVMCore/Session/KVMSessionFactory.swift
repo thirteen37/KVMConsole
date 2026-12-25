@@ -24,7 +24,7 @@ public enum KVMSessionFactory {
             return GLKVMSession(passwordStore: passwordStore, renderCoordinator: renderCoordinator)
         case .appleScreenSharing:
             return RFBSession(
-                profile: .appleScreenSharing,
+                profile: device.appleHighPerformance ? .appleHighPerformance : .appleScreenSharing,
                 passwordStore: passwordStore,
                 renderCoordinator: renderCoordinator
             )
