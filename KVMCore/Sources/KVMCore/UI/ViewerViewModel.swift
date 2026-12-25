@@ -39,6 +39,9 @@ public final class ViewerViewModel: ObservableObject {
     private let passwordStore: PasswordStore
     private let onConnected: ((Device.ID) -> Void)?
     private var bannerTask: Task<Void, Never>?
+    /// App Nap throttles an unwatched app's sockets and timers until its streams freeze.
+    private var appNapActivity: NSObjectProtocol?
+    var holdsOffAppNap: Bool { appNapActivity != nil }
     private var zoomObservers: Set<AnyCancellable> = []
 
     public init(
@@ -61,6 +64,7 @@ public final class ViewerViewModel: ObservableObject {
             guard let self else { return }
             self.state = state
             self.errorMessage = state.errorMessage
+            self.holdOffAppNap(state == .connecting || state == .streaming)
             if state == .streaming {
                 self.onConnected?(self.device.id)
             }
@@ -102,6 +106,19 @@ public final class ViewerViewModel: ObservableObject {
         }
 
         attemptAutoConnect()
+    }
+
+    /// Lets the Mac sleep when idle: App Nap is all this holds off.
+    private func holdOffAppNap(_ hold: Bool) {
+        if hold, appNapActivity == nil {
+            appNapActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Streaming \(device.name)"
+            )
+        } else if !hold, let activity = appNapActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            appNapActivity = nil
+        }
     }
 
     public var isStreaming: Bool { session.isStreaming }
