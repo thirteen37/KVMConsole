@@ -33,7 +33,7 @@ swift test --package-path KVMCore
 NOTARIZE=0 Scripts/build-developer-id.sh
 ```
 
-Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Release triggers `release.yml`, which builds both platforms off the same tag and a shared timestamp build number: the macOS app via Developer ID signing + notarization, and the iPadOS app via App Store Connect upload to TestFlight (cloud-signed with an App Store Connect API key). Marketing version and build number have a single source of truth in `project.yml` (`settings.base` → `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`), referenced by both targets' Info.plist. CI workflows live in `.github/workflows/` — `test.yml` (the macOS app tests only; run the package and iPadOS tests locally before pushing), `build-developer-id.yml`, `release.yml`.
+Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Release triggers `release.yml`, which builds the macOS app off the tag with a timestamp build number, via Developer ID signing + notarization. The iPadOS app isn't built in CI: upload it to TestFlight locally with `Scripts/build-testflight.sh` (cloud-signed with an App Store Connect API key). Marketing version and build number have a single source of truth in `project.yml` (`settings.base` → `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`), referenced by both targets' Info.plist. CI workflows live in `.github/workflows/` — `test.yml` (the macOS app tests only; run the package and iPadOS tests locally before pushing), `build-developer-id.yml`, `release.yml`.
 
 ## Toolchain
 

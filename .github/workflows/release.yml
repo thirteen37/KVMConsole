@@ -34,7 +34,8 @@ jobs:
             exit 1
           fi
           # Dotted YYYYMMDD.HHMMSS: unique, monotonic, and each component stays
-          # under Apple's 2^32-1 per-component limit. Shared by both platforms.
+          # under Apple's 2^32-1 per-component limit. A TestFlight upload made locally
+          # (Scripts/build-testflight.sh) can pass it as BUILD_NUMBER to match.
           BUILD_NUMBER="$(date -u +%Y%m%d.%H%M%S)"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
@@ -119,50 +120,3 @@ jobs:
           gh release upload "$RELEASE_TAG" \
             build/developer-id/KVMConsole-"$RELEASE_TAG".dmg \
             --clobber
-
-  ios:
-    name: Upload iOS Build To TestFlight
-    needs: version
-    runs-on: macos-15
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ needs.version.outputs.tag }}
-
-      - name: Select Xcode 26
-        # App Store Connect requires builds made with the iOS 26 SDK (Xcode 26+).
-        # The runner's default Xcode is older, so pick the newest installed 26.x.
-        run: |
-          set -euo pipefail
-          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)"
-          if [[ -z "$XCODE" ]]; then
-            echo "error: no Xcode 26 found on runner. Available Xcodes:" >&2
-            ls -d /Applications/Xcode_*.app >&2 || true
-            exit 1
-          fi
-          sudo xcode-select -s "$XCODE/Contents/Developer"
-          xcodebuild -version
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Decode App Store Connect API key
-        id: asc
-        env:
-          ASC_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
-        run: |
-          set -euo pipefail
-          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
-          echo "$ASC_KEY_BASE64" | base64 --decode > "$KEY_PATH"
-          echo "key_path=$KEY_PATH" >> "$GITHUB_OUTPUT"
-
-      - name: Build and upload to TestFlight
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-          ASC_KEY_PATH: ${{ steps.asc.outputs.key_path }}
-          BUILD_NUMBER: ${{ needs.version.outputs.build_number }}
-        run: Scripts/build-testflight.sh
