@@ -211,6 +211,17 @@ struct ViewerView: View {
                   ? "Scroll direction inverted — tap to use natural direction"
                   : "Natural scroll direction — tap to invert")
 
+            if model.carriesSound {
+                Toggle(isOn: Binding(get: { !model.isSoundMuted }, set: { model.isSoundMuted = !$0 })) {
+                    Label("Sound", systemImage: model.isSoundMuted ? "speaker.slash" : "speaker.wave.2")
+                }
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .help(model.isSoundMuted
+                      ? "The Mac's sound is muted in this window — tap to play it"
+                      : "Playing the Mac's sound (High Performance) — tap to mute")
+            }
+
             Toggle(isOn: $showModifierBar) {
                 Label("Modifiers", systemImage: "command")
             }

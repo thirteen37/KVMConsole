@@ -33,6 +33,7 @@ public final class RFBSession: KVMSession {
     /// The viewer's window, which High Performance sizes the Mac's virtual display to.
     private var windowSize: (size: CGSize, scale: CGFloat)?
     private var windowSizeTask: Task<Void, Never>?
+    private var soundMuted = false
     /// A live resize reports every step; the Mac gets the size it settles at.
     private static let windowSizeSettleDelay: Duration = .milliseconds(300)
 
@@ -109,6 +110,9 @@ public final class RFBSession: KVMSession {
         if let windowSize {
             Task { await client.setWindowSize(windowSize.size, scale: windowSize.scale) }
         }
+        if soundMuted {
+            Task { await client.setSoundMuted(true) }
+        }
 
         streamTask = Task { [weak self] in
             do {
@@ -155,6 +159,15 @@ public final class RFBSession: KVMSession {
         Task(priority: .userInitiated) {
             await mouseMoveCoalescer.enqueue(report)
         }
+    }
+
+    /// Whether this session can bring sound: High Performance's, chosen or Automatic's.
+    public var carriesSound: Bool { baseProfile.usesAppleHighPerformance }
+
+    public func setSoundMuted(_ muted: Bool) {
+        soundMuted = muted
+        guard let client else { return }
+        Task { await client.setSoundMuted(muted) }
     }
 
     public func setWindowSize(_ size: CGSize, scale: CGFloat) {

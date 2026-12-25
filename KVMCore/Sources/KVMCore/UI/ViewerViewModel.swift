@@ -22,6 +22,10 @@ public final class ViewerViewModel: ObservableObject {
     @Published public var showFullscreenBanner: Bool = false
     @Published public var fullscreenKeyCaptureMode: FullscreenKeyCaptureMode = .off
     @Published public var hostStatus: KVMHostStatus?
+    /// This window's sound, where the session brings any (High Performance). Not remembered.
+    @Published public var isSoundMuted = false {
+        didSet { (session as? RFBSession)?.setSoundMuted(isSoundMuted) }
+    }
     /// The remote pointer's shape, where the server sends one; nil until it does.
     @Published public private(set) var remoteCursor: RemoteCursor?
     /// Frame rate, bitrate and latency for the toolbar, refreshed each second; `nil` unless streaming.
@@ -187,6 +191,8 @@ public final class ViewerViewModel: ObservableObject {
     /// forever: every later report — including the release itself — is dropped by the guard above.
     /// Only pass reports that clear held state.
     /// The video area's size, in points on a screen of `scale`.
+    public var carriesSound: Bool { (session as? RFBSession)?.carriesSound ?? false }
+
     public func setWindowSize(_ size: CGSize, scale: CGFloat) {
         (session as? RFBSession)?.setWindowSize(size, scale: scale)
     }

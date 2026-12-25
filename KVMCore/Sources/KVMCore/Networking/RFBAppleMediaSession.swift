@@ -14,6 +14,7 @@ final class RFBAppleMediaSession {
 
     private let offers: RFBAppleMediaOffers
     private let pictures: RFBAppleSRTPReceiver
+    private let sound: RFBAppleSRTPReceiver
     private let audioReports: RFBAppleSRTCPSender
     private let videoReports: RFBAppleSRTCPSender
     /// The Mac reports on each leg every second, pictures or not.
@@ -47,6 +48,7 @@ final class RFBAppleMediaSession {
     init(offers: RFBAppleMediaOffers, epoch: ContinuousClock.Instant) throws {
         self.offers = offers
         pictures = try RFBAppleSRTPReceiver(masterKey: offers.videoKeys.serverToViewer)
+        sound = try RFBAppleSRTPReceiver(masterKey: offers.audioKeys.serverToViewer)
         audioReports = try RFBAppleSRTCPSender(masterKey: offers.audioKeys.viewerToServer)
         videoReports = try RFBAppleSRTCPSender(masterKey: offers.videoKeys.viewerToServer)
         feedback = RFBAppleRateFeedback(epoch: epoch)
@@ -98,6 +100,13 @@ final class RFBAppleMediaSession {
             return "pictures arrived over \(Int(feedback.delay * 1000)) ms late"
         }
         return nil
+    }
+
+    /// A datagram on the sound's leg: an AAC-ELD unit (payload type 101), one a packet.
+    /// The Mac's own reports on the leg pass by.
+    func received(audio datagram: Data) -> Data? {
+        guard let rtp = sound.unprotect(datagram), rtp.payloadType == 101 else { return nil }
+        return rtp.payload
     }
 
     /// The decoder has `picture`: the Mac may predict a refresh from it.
@@ -154,6 +163,8 @@ final class RFBAppleMediaReceiver: @unchecked Sendable {
     private var silenceReported = false
     private let onOverwhelmed: @Sendable (String) -> Void
     private var overwhelmReported = false
+    private let soundDecoder: RFBAppleSoundDecoder?
+    private let soundPlayer: RFBAppleSoundPlayer
 
     /// `onSilence` runs once if the picture's leg hears nothing for a while after an offer,
     /// and `onOverwhelmed` once, with why, if the link can't carry the stream.
@@ -170,8 +181,16 @@ final class RFBAppleMediaReceiver: @unchecked Sendable {
         self.onOverwhelmed = onOverwhelmed
         session = try RFBAppleMediaSession(offers: offers, epoch: .now)
         decoder = RFBAppleHEVCDecoder(output: output)
-        // The sound is not played; its leg is drained so its buffer never fills.
-        audio = try RFBUDPLeg(mac: mac, port: ports.audio, queue: queue) { _ in }
+        do {
+            soundDecoder = try RFBAppleSoundDecoder()
+        } catch {
+            KVMLog.rfb.error("RFB High Performance sound has no decoder; the picture goes on without it")
+            soundDecoder = nil
+        }
+        soundPlayer = RFBAppleSoundPlayer(queue: queue)
+        audio = try RFBUDPLeg(mac: mac, port: ports.audio, queue: queue) { [weak self] datagram in
+            self?.receivedAudio(datagram)
+        }
         video = try RFBUDPLeg(mac: mac, port: ports.video, queue: queue) { [weak self] datagram in
             self?.receivedVideo(datagram)
         }
@@ -186,8 +205,14 @@ final class RFBAppleMediaReceiver: @unchecked Sendable {
         queue.async { [self] in session.offered(width: width, height: height) }
     }
 
+    /// Silences the sound, which keeps arriving.
+    func setSoundMuted(_ muted: Bool) {
+        queue.async { [self] in soundPlayer.muted = muted }
+    }
+
     func close() {
         queue.sync {
+            soundPlayer.stop()
             timer?.cancel()
             timer = nil
             audio?.close()
@@ -196,6 +221,11 @@ final class RFBAppleMediaReceiver: @unchecked Sendable {
             video = nil
             decoder.invalidate()
         }
+    }
+
+    private func receivedAudio(_ datagram: Data) {
+        guard let unit = session.received(audio: datagram), let sound = soundDecoder?.decode(unit) else { return }
+        soundPlayer.play(sound)
     }
 
     private func receivedVideo(_ datagram: Data) {

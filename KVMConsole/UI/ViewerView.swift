@@ -210,6 +210,17 @@ struct ViewerView: View {
                       ? "Showing a local dot to aim with — click to hide it"
                       : "Local cursor hidden — click to show a dot that tracks the mouse without lag")
             }
+
+            if model.carriesSound {
+                Toggle(isOn: Binding(get: { !model.isSoundMuted }, set: { model.isSoundMuted = !$0 })) {
+                    Label("Sound", systemImage: model.isSoundMuted ? "speaker.slash" : "speaker.wave.2")
+                }
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .help(model.isSoundMuted
+                      ? "The Mac's sound is muted in this window — click to play it"
+                      : "Playing the Mac's sound (High Performance) — click to mute")
+            }
         }
 
         groupSpacer
