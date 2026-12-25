@@ -172,4 +172,25 @@ final class RFBAppleMediaSessionTests: XCTestCase {
         XCTAssertNotNil(session.overwhelmed(at: at(15_000)))
     }
 
+
+    /// A sound packet as the Mac sends one: AAC-ELD's payload type, no header extension,
+    /// under the audio offer's server-to-viewer key.
+    private func soundPacket(_ sequence: UInt16, _ unit: Data, payloadType: UInt8 = 101, key: Data? = nil) throws -> Data {
+        let keys = try RFBAppleSRTPKeys(masterKey: key ?? offers.audioKeys.serverToViewer, base: 0)
+        var header = Data([0x80, 0x80 | payloadType, UInt8(sequence >> 8), UInt8(sequence & 0xff)])
+        header += RFBAppleRTCP.bigEndian(UInt32(sequence) * 480) + RFBAppleRTCP.bigEndian(0x50fe_cafe)
+        let body = header + (try keys.crypt(unit, ssrc: 0x50fe_cafe, index: UInt64(sequence)))
+        return body + keys.tag(body, Data(count: 4))
+    }
+
+    /// Each sound packet is one AAC-ELD unit, which comes out as it was sent.
+    func test_soundPacketsComeOutAsTheirUnits() throws {
+        let session = try RFBAppleMediaSession(offers: offers, epoch: epoch)
+        let unit = Data([0x11, 0x22, 0x33, 0x44, 0x55])
+        XCTAssertEqual(session.received(audio: try soundPacket(1, unit)), unit)
+        XCTAssertNil(session.received(audio: try soundPacket(2, unit, payloadType: 100)), "not sound")
+        XCTAssertNil(session.received(audio: try soundPacket(3, unit, key: offers.videoKeys.serverToViewer)), "not under the sound's key")
+        XCTAssertNil(session.received(audio: try soundPacket(1, unit)), "already played")
+    }
+
 }

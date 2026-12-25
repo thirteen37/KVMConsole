@@ -77,6 +77,8 @@ public actor RFBClient {
     /// The stream has been answered once: the window's size waits for that, as Apple's
     /// viewer's does, so the displays the Mac restores come up first.
     private var mediaAnswered = false
+    /// The viewer's mute, kept for each new set of legs.
+    private var soundMuted = false
     /// Why the session ended, when the media stream ended it rather than the connection.
     private var mediaFailure: RFBError?
 
@@ -757,6 +759,13 @@ public actor RFBClient {
             onSilence: { [weak self] in Task { await self?.mediaFellSilent(port: video) } },
             onOverwhelmed: { [weak self] reason in Task { await self?.mediaOverwhelmed(reason) } }
         )
+        mediaReceiver?.setSoundMuted(soundMuted)
+    }
+
+    /// Silences High Performance's sound.
+    public func setSoundMuted(_ muted: Bool) {
+        soundMuted = muted
+        mediaReceiver?.setSoundMuted(muted)
     }
 
     /// The viewer's window, in points on a screen of `scale`: High Performance sizes its
