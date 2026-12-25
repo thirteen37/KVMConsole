@@ -51,8 +51,8 @@ struct RFBAppleSRTPKeys {
         let stream = try Self.keystream(cipher, iv: iv, count: data.count)
         // In place over raw bytes, which vectorizes; a zip over `Data` went byte by byte.
         var out = data
-        out.withUnsafeMutableBytes { out in
-            stream.withUnsafeBytes { stream in
+        out.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            stream.withUnsafeBytes { (stream: UnsafeRawBufferPointer) in
                 for i in 0..<out.count { out[i] ^= stream[i] }
             }
         }
