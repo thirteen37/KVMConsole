@@ -50,6 +50,33 @@ public actor RFBClient {
     /// The Mac pushes updates on its own, so asking after each one only adds requests.
     private var pushArmed = false
     private var appleDialectNegotiated = false
+    /// MD5 of the Apple DH shared secret, which the record layer's rekey is wrapped under.
+    private var appleWrapKey: Data?
+    /// Set once the Mac's rekey arrives: from then on every byte read is inside records.
+    private var recordOpener: RFBAppleRecordOpener?
+    /// Opened record bodies not read yet: a message can span records, or share one.
+    private var openedBytes = Data()
+    /// Set in High Performance mode: the session's media-stream keys, which also mark the
+    /// mode as running (it needs the record layer, or the keys would cross in the clear).
+    private var mediaOffers: RFBAppleMediaOffers?
+    /// The Mac named its ports (message 1), which allows one offer.
+    private var mediaOfferDue = false
+    /// Overlapping offers crashed WindowServer on the Mac, so only one goes out at a time.
+    private var mediaOfferOutstanding = false
+    /// The Mac has laid out the virtual display, so an offer can name its size.
+    private var virtualDisplayShowing = false
+    /// The stream's UDP legs, open from the Mac's naming its ports until the session ends.
+    private var mediaReceiver: RFBAppleMediaReceiver?
+    /// The size the window wants the virtual display at, kept until it can go out.
+    private var wantedDisplay: (pixels: (width: Int, height: Int), points: (width: Int, height: Int))?
+    /// The size last sent, which the Mac lays out and then names its ports for again.
+    private var sentDisplay: (width: Int, height: Int)?
+    private var displayChangeOutstanding = false
+    /// The stream has been answered once: the window's size waits for that, as Apple's
+    /// viewer's does, so the displays the Mac restores come up first.
+    private var mediaAnswered = false
+    /// Why the session ended, when the media stream ended it rather than the connection.
+    private var mediaFailure: RFBError?
 
     public init(
         device: Device,
@@ -87,7 +114,7 @@ public actor RFBClient {
         } catch {
             receiveTimeoutSeconds = nil
             close()
-            throw stalled ? RFBError.stalled : error
+            throw mediaFailure ?? (stalled ? RFBError.stalled : error)
         }
     }
 
@@ -97,6 +124,8 @@ public actor RFBClient {
         framebufferPollTask = nil
         livenessTasks.forEach { $0.cancel() }
         livenessTasks = []
+        mediaReceiver?.close()
+        mediaReceiver = nil
         writer.close()
         connection = nil
     }
@@ -138,6 +167,14 @@ public actor RFBClient {
               let height = try? reader.readUInt16(),
               width > 0, height > 0 else { return nil }
         return (Int(width), Int(height))
+    }
+
+    /// Whether an `AppleDisplayLayout` payload's flags (bit 0) say the session is on a
+    /// virtual display.
+    nonisolated static func appleLayoutIsVirtualDisplay(_ payload: Data) -> Bool {
+        var reader = RFBByteReader(payload)
+        guard (try? reader.skip(0x0e)) != nil, let flags = try? reader.readUInt32() else { return false }
+        return flags & 1 != 0
     }
 
     static func endpointPort(from devicePort: Int) -> NWEndpoint.Port {
@@ -217,13 +254,14 @@ public actor RFBClient {
             KVMLog.rfb.info("RFB Apple DH material received: generator \(generator, privacy: .public), key size \(keySize, privacy: .public)")
             let modulus = try await readExact(byteCount: keySize)
             let serverPublicKey = try await readExact(byteCount: keySize)
-            let response = try RFBAuthentication.appleDiffieHellmanResponse(
+            let (response, wrapKey) = try RFBAuthentication.appleDiffieHellmanExchange(
                 username: device.username,
                 password: password,
                 generator: generator,
                 modulus: modulus,
                 serverPublicKey: serverPublicKey
             )
+            appleWrapKey = wrapKey
             try await send(response)
             KVMLog.rfb.info("RFB Apple DH response sent")
         case .appleSecurity33, .appleSecurity35, .appleSecurity36:
@@ -263,8 +301,24 @@ public actor RFBClient {
             // Cleartext prelude, as Apple's viewer sends at its default encryption level.
             try await send(RFBClientMessage.appleViewerInfo)
             try await send(RFBClientMessage.appleSetModeControl)
+            if let appleWrapKey {
+                try await startRecordLayer(wrapKey: appleWrapKey)
+            }
         }
-        try await send(RFBClientMessage.setPixelFormat(pixelFormat))
+        if profile.usesAppleHighPerformance, recordOpener != nil {
+            mediaOffers = RFBAppleMediaOffers()
+            // Apple's viewer's opening display: 1920×1080 points at 2x, not yet dynamic.
+            // Its pixel format waits for the display's layout.
+            try await send(RFBClientMessage.appleSetDisplayConfiguration(
+                pixels: (3840, 2160), points: (1920, 1080), dynamic: false
+            ))
+            KVMLog.rfb.info("RFB High Performance: virtual display requested")
+        } else {
+            if profile.usesAppleHighPerformance {
+                KVMLog.rfb.info("RFB High Performance needs an encrypted session; using Standard")
+            }
+            try await send(RFBClientMessage.setPixelFormat(pixelFormat))
+        }
         try await send(RFBClientMessage.setEncodings(preferredEncodings()))
         // On 3.889 the Mac opens with a display layout, and the full-screen request
         // follows that (see `appleDisplayLayout`); asking now would fetch the screen twice.
@@ -293,6 +347,47 @@ public actor RFBClient {
         }
     }
 
+    /// Apple's viewer encrypts every session: without it keystrokes, and later the media
+    /// stream's SRTP keys, cross the network in the clear. Both commands go out back to back,
+    /// as the Mac switches its own cipher the moment it sends the rekey.
+    private func startRecordLayer(wrapKey: Data) async throws {
+        try await send(RFBClientMessage.appleSetEncryptionStart)
+        try await send(RFBClientMessage.appleDecryptInbound)
+        let keys = try await awaitRekey(wrapKey: wrapKey)
+        try writer.startSealing(keys: keys)
+        recordOpener = try RFBAppleRecordOpener(keys: keys)
+        KVMLog.rfb.info("RFB Apple record layer active")
+    }
+
+    /// Nothing asked for can come before the rekey; the Mac may send a Bell or a MiscStatus.
+    private func awaitRekey(wrapKey: Data) async throws -> RFBAppleRecordKeys {
+        while true {
+            switch try await readExact(byteCount: 1)[0] {
+            case 0:
+                var header = RFBByteReader(try await readExact(byteCount: 3))
+                try header.skip(1)
+                let rectangles = try header.readUInt16()
+                guard rectangles > 0 else { continue }
+                var rectangle = RFBByteReader(try await readExact(byteCount: 12))
+                try rectangle.skip(8)
+                let encoding = try rectangle.readInt32()
+                guard encoding == RFBAppleRecordLayer.rekeyEncoding, rectangles == 1 else {
+                    throw RFBError.malformedMessage("encoding \(encoding) in \(rectangles) rectangle(s) before the rekey")
+                }
+                let body = try await readExact(byteCount: RFBAppleRecordLayer.rekeyLength)
+                return try RFBAppleRecordLayer.unwrapRekey(body, wrapKey: wrapKey)
+            case 2:
+                continue
+            case 0x14:
+                var header = RFBByteReader(try await readExact(byteCount: 3))
+                try header.skip(1)
+                _ = try await readExact(byteCount: Int(try header.readUInt16()))
+            case let other:
+                throw RFBError.malformedMessage("server message type \(other) before the rekey")
+            }
+        }
+    }
+
     private func resizeFramebuffer(width: Int, height: Int) throws {
         try framebuffer.resize(width: width, height: height)
         adaptiveDecoder?.resize(width: width, height: height)
@@ -301,8 +396,11 @@ public actor RFBClient {
     }
 
     /// `AutoFrameBufferUpdate` over the whole screen. A display layout disarms it.
+    /// High Performance arms one pixel: cursor shapes and layouts still come, and the Mac is
+    /// never left holding a request for a display that may have shrunk.
     private func armApplePush(width: Int, height: Int) async throws {
         guard let interval = profile.applePushIntervalMicros else { return }
+        let (width, height) = mediaOffers == nil ? (width, height) : (1, 1)
         try await send(RFBClientMessage.appleAutoFramebufferUpdate(
             intervalMicros: interval,
             width: UInt16(clamping: width),
@@ -365,6 +463,11 @@ public actor RFBClient {
     }
 
     private func preferredEncodings() -> [RFBEncoding] {
+        if mediaOffers != nil {
+            // The media stream first, from the first list on: the Mac then sends no pixels,
+            // which keeps its update thread from framing a record while it frames an answer.
+            return [.appleMediaStream, .zrle, .raw, .lastRect, .appleDisplayLayout, .appleDisplayInfo, .appleCursor, .appleCursorPosition]
+        }
         if adaptiveDecoder != nil {
             // The Mac codes every rectangle in the first codec listed, and its tiles copy
             // from the decoder's own framebuffer, so list nothing else that draws.
@@ -525,6 +628,13 @@ public actor RFBClient {
             case RFBEncoding.appleCursorPosition.rawValue:
                 // The pointer's position in the header, no payload. We draw it where it is locally.
                 break
+            case RFBEncoding.appleMediaStream.rawValue:
+                var lengthReader = RFBByteReader(try await readExact(byteCount: 2))
+                try await handleMediaReply(try await readExact(byteCount: Int(try lengthReader.readUInt16())))
+            case RFBEncoding.appleDisplayLayout.rawValue where mediaOffers != nil:
+                var lengthReader = RFBByteReader(try await readExact(byteCount: 2))
+                let payload = try await readExact(byteCount: Int(try lengthReader.readUInt16()))
+                try await handleVirtualDisplayLayout(payload)
             case RFBEncoding.appleDisplayLayout.rawValue:
                 var lengthReader = RFBByteReader(try await readExact(byteCount: 2))
                 let payload = try await readExact(byteCount: Int(try lengthReader.readUInt16()))
@@ -542,7 +652,8 @@ public actor RFBClient {
             }
         }
 
-        if rectangles.isEmpty { return }
+        // High Performance's picture is the media stream; any pixels are stepped over.
+        if rectangles.isEmpty || mediaOffers != nil { return }
 
         var resync = false
         try framebuffer.withLockedBuffer { writer in
@@ -575,6 +686,102 @@ public actor RFBClient {
 
         let sampleBuffer = try framebuffer.makeSampleBuffer(wireArrivalHostTime: wireArrivalHostTime)
         onSampleBuffer(sampleBuffer)
+    }
+
+    /// Like Apple's viewer: a pixel format at each layout, then the push re-armed. The first
+    /// layout of the virtual display (flags bit 0) lets the stream be offered at its size.
+    private func handleVirtualDisplayLayout(_ payload: Data) async throws {
+        if let reported = Self.appleLayoutFramebufferSize(payload),
+           reported != (framebuffer.width, framebuffer.height) {
+            try resizeFramebuffer(width: reported.width, height: reported.height)
+        }
+        virtualDisplayShowing = Self.appleLayoutIsVirtualDisplay(payload)
+        KVMLog.rfb.info("RFB High Performance layout: \(self.framebuffer.width, privacy: .public)x\(self.framebuffer.height, privacy: .public), virtual \(self.virtualDisplayShowing, privacy: .public)")
+        try await send(RFBClientMessage.setPixelFormat(.bgra))
+        try await armApplePush(width: framebuffer.width, height: framebuffer.height)
+        try await offerMediaIfDue()
+    }
+
+    private func handleMediaReply(_ body: Data) async throws {
+        switch try RFBAppleMedia.parseReply(body) {
+        case .ports(let audio, let video):
+            KVMLog.rfb.info("RFB media stream ports: audio \(audio, privacy: .public), video \(video, privacy: .public)")
+            // Every display change, even to the size showing, ends with the ports named again.
+            displayChangeOutstanding = false
+            try openMediaLegs(audio: audio, video: video)
+            mediaOfferDue = true
+            try await offerMediaIfDue()
+        case .answer:
+            // The answer sometimes comes twice for one offer.
+            guard mediaOfferOutstanding else { return }
+            mediaOfferOutstanding = false
+            KVMLog.rfb.info("RFB media stream answered")
+            // Apple's viewer sends its encodings again after every answer.
+            try await send(RFBClientMessage.setEncodings(preferredEncodings()))
+            mediaAnswered = true
+            try await resizeVirtualDisplayIfDue()
+        case .error(let kind, let subCode):
+            throw RFBError.mediaStreamRefused(kind: kind, subCode: subCode)
+        case .other(let type):
+            KVMLog.rfb.info("RFB media stream message \(type, privacy: .public) ignored")
+        }
+    }
+
+    /// Bound before the offer goes out: the stream's first packets follow its answer closely.
+    private func openMediaLegs(audio: UInt16, video: UInt16) throws {
+        guard let mediaOffers, mediaReceiver.map({ $0.ports != (audio, video) }) ?? true else { return }
+        mediaReceiver?.close()
+        mediaReceiver = nil
+        guard case .hostPort(let mac, _)? = connection?.currentPath?.remoteEndpoint else {
+            throw RFBError.mediaStreamUnreachable("the Mac's address is unknown")
+        }
+        mediaReceiver = try RFBAppleMediaReceiver(
+            offers: mediaOffers, mac: mac, ports: (audio, video), output: onSampleBuffer,
+            onSilence: { [weak self] in Task { await self?.mediaFellSilent(port: video) } }
+        )
+    }
+
+    /// The viewer's window, in points on a screen of `scale`: High Performance sizes its
+    /// virtual display to it.
+    public func setWindowSize(_ window: CGSize, scale: CGFloat) async {
+        guard window.width > 0, window.height > 0 else { return }
+        wantedDisplay = RFBAppleMedia.virtualDisplaySize(window: window, scale: scale)
+        do {
+            try await resizeVirtualDisplayIfDue()
+        } catch {
+            KVMLog.rfb.error("RFB virtual display resize not sent: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// One change at a time, and none while an offer is due or out: a change stops the
+    /// stream, and the Mac's capture of the display it replaces may still be starting.
+    /// The first goes even at the size showing, since it turns dynamic resolution on.
+    private func resizeVirtualDisplayIfDue() async throws {
+        guard let wanted = wantedDisplay, mediaAnswered, !displayChangeOutstanding,
+              !mediaOfferDue, !mediaOfferOutstanding,
+              sentDisplay.map({ $0 != wanted.pixels }) ?? true else { return }
+        displayChangeOutstanding = true
+        sentDisplay = wanted.pixels
+        try await send(RFBClientMessage.appleSetDisplayConfiguration(
+            pixels: wanted.pixels, points: wanted.points, dynamic: true
+        ))
+        KVMLog.rfb.info("RFB virtual display asked for \(wanted.points.width, privacy: .public)x\(wanted.points.height, privacy: .public) points, \(wanted.pixels.width, privacy: .public)x\(wanted.pixels.height, privacy: .public) pixels")
+    }
+
+    private func mediaFellSilent(port: UInt16) {
+        KVMLog.rfb.error("RFB High Performance stream silent on UDP \(port, privacy: .public)")
+        mediaFailure = .mediaStreamUnreachable("nothing arrived on UDP port \(port); a firewall may be blocking it")
+        close()
+    }
+
+    /// One offer per message 1, for the virtual display showing, and none while one is out.
+    private func offerMediaIfDue() async throws {
+        guard let mediaOffers, mediaOfferDue, virtualDisplayShowing, !mediaOfferOutstanding else { return }
+        mediaOfferDue = false
+        mediaOfferOutstanding = true
+        mediaReceiver?.offered(width: framebuffer.width, height: framebuffer.height)
+        try await send(try mediaOffers.configuration(width: framebuffer.width, height: framebuffer.height))
+        KVMLog.rfb.info("RFB media stream offered at \(self.framebuffer.width, privacy: .public)x\(self.framebuffer.height, privacy: .public)")
     }
 
     private enum PendingRectangle {
@@ -643,6 +850,17 @@ public actor RFBClient {
     }
 
     private func readExact(byteCount: Int) async throws -> Data {
+        guard let recordOpener else { return try await readRaw(byteCount: byteCount) }
+        while openedBytes.count < byteCount {
+            var length = RFBByteReader(try await readRaw(byteCount: 2))
+            openedBytes += try recordOpener.open(try await readRaw(byteCount: Int(try length.readUInt16())))
+        }
+        let message = openedBytes.prefix(byteCount)
+        openedBytes = openedBytes.dropFirst(byteCount)
+        return Data(message)
+    }
+
+    private func readRaw(byteCount: Int) async throws -> Data {
         guard byteCount >= 0 else {
             throw RFBError.malformedMessage("negative read length")
         }
@@ -700,6 +918,16 @@ public actor RFBClient {
 private final class RFBConnectionWriter: @unchecked Sendable {
     private let lock = NSLock()
     private var connection: NWConnection?
+    /// Seals every message once the record layer is up. Sealing and handing the bytes to
+    /// the connection happen under one lock, so the chain follows the order on the wire.
+    private var sealer: RFBAppleRecordSealer?
+
+    func startSealing(keys: RFBAppleRecordKeys) throws {
+        let sealer = try RFBAppleRecordSealer(keys: keys)
+        lock.lock()
+        self.sealer = sealer
+        lock.unlock()
+    }
 
     func setConnection(_ connection: NWConnection) {
         lock.lock()
@@ -716,18 +944,14 @@ private final class RFBConnectionWriter: @unchecked Sendable {
     }
 
     func send(_ data: Data) async throws {
-        let connection = currentConnection()
-        guard let connection else {
-            throw RFBError.connectionClosed
-        }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            connection.send(content: data, completion: .contentProcessed { error in
+            enqueue(data) { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
                     continuation.resume()
                 }
-            })
+            }
         }
     }
 
@@ -737,23 +961,29 @@ private final class RFBConnectionWriter: @unchecked Sendable {
     /// when the kernel acknowledged the write (the LatencyBench) can still
     /// observe it without blocking the input path.
     func sendImmediately(_ data: Data, completion: (@Sendable (Error?) -> Void)? = nil) {
-        let connection = currentConnection()
-        guard let connection else {
-            completion?(RFBError.connectionClosed)
-            return
-        }
-        connection.send(content: data, completion: .contentProcessed { error in
+        enqueue(data) { error in
             if let error {
                 KVMLog.rfb.error("RFB send failed: \(error.localizedDescription, privacy: .public)")
             }
             completion?(error)
-        })
+        }
     }
 
-    private func currentConnection() -> NWConnection? {
+    private func enqueue(_ data: Data, completion: @escaping @Sendable (Error?) -> Void) {
         lock.lock()
         defer { lock.unlock() }
-        return connection
+        guard let connection else {
+            completion(RFBError.connectionClosed)
+            return
+        }
+        let wire: Data
+        do {
+            wire = try sealer?.seal(data) ?? data
+        } catch {
+            completion(error)
+            return
+        }
+        connection.send(content: wire, completion: .contentProcessed { completion($0) })
     }
 }
 

@@ -25,6 +25,11 @@ public final class RFBSession: KVMSession {
     private var mouseMoveCoalescer: MouseMoveCoalescer?
     private var streamTask: Task<Void, Never>?
     private var generation: Int = 0
+    /// The viewer's window, which High Performance sizes the Mac's virtual display to.
+    private var windowSize: (size: CGSize, scale: CGFloat)?
+    private var windowSizeTask: Task<Void, Never>?
+    /// A live resize reports every step; the Mac gets the size it settles at.
+    private static let windowSizeSettleDelay: Duration = .milliseconds(300)
 
     public init(
         profile: RFBSessionProfile,
@@ -87,6 +92,9 @@ public final class RFBSession: KVMSession {
         }
         self.client = client
         self.mouseMoveCoalescer = mouseMoveCoalescer
+        if let windowSize {
+            Task { await client.setWindowSize(windowSize.size, scale: windowSize.scale) }
+        }
 
         streamTask = Task { [weak self] in
             do {
@@ -130,6 +138,17 @@ public final class RFBSession: KVMSession {
         guard let mouseMoveCoalescer else { return }
         Task(priority: .userInitiated) {
             await mouseMoveCoalescer.enqueue(report)
+        }
+    }
+
+    public func setWindowSize(_ size: CGSize, scale: CGFloat) {
+        guard profile.usesAppleHighPerformance else { return }
+        windowSize = (size, scale)
+        windowSizeTask?.cancel()
+        windowSizeTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.windowSizeSettleDelay)) != nil,
+                  let client = self?.client else { return }
+            await client.setWindowSize(size, scale: scale)
         }
     }
 

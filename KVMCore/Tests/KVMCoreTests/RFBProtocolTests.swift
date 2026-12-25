@@ -242,6 +242,16 @@ final class RFBProtocolTests: XCTestCase {
         XCTAssertNil(RFBClient.appleLayoutFramebufferSize(Data([0, 5])))
     }
 
+    /// Flags at +0x0e: High Performance's display sends 0x5, Standard's physical one 0x4.
+    func test_appleDisplayLayoutSaysWhetherTheDisplayIsVirtual() {
+        var payload = Data(count: 0x14 + 0x38)
+        payload[0x11] = 0x05
+        XCTAssertTrue(RFBClient.appleLayoutIsVirtualDisplay(payload))
+        payload[0x11] = 0x04
+        XCTAssertFalse(RFBClient.appleLayoutIsVirtualDisplay(payload))
+        XCTAssertFalse(RFBClient.appleLayoutIsVirtualDisplay(Data([0, 5])))
+    }
+
     func test_v3_889WireData() {
         XCTAssertEqual(String(decoding: RFBProtocolVersion.v3_889.wireData, as: UTF8.self), "RFB 003.889\n")
     }

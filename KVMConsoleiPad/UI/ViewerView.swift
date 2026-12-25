@@ -35,6 +35,7 @@ struct ViewerView: View {
     @StateObject private var model: ViewerViewModel
     @StateObject private var keyboardObserver = PhysicalKeyboardObserver()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
     @State private var modifierState = ModifierKeyState()
     @State private var showModifierBar = true
     @State private var keyboardFocusToken = 0
@@ -108,6 +109,9 @@ struct ViewerView: View {
                 videoSize: model.videoSize
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                model.setWindowSize(size, scale: displayScale)
+            }
 
             if model.isReconnecting {
                 StaleFrameOverlay()
