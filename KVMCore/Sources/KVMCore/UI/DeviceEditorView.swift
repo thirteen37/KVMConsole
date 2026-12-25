@@ -25,7 +25,7 @@ public struct DeviceEditorView: View {
     @State private var videoDeviceUniqueID: String?
     @State private var serialDevicePath: String?
     @State private var nanoKVMBitrateKbps: Int?
-    @State private var appleHighPerformance = false
+    @State private var appleScreenSharingMode = Device.AppleScreenSharingMode.automatic
     #if os(macOS)
     @State private var availableVideoDevices: [AVCaptureDevice] = []
     @State private var availableSerialPorts: [USBSerialPort] = []
@@ -66,7 +66,7 @@ public struct DeviceEditorView: View {
             _videoDeviceUniqueID = State(initialValue: device.videoDeviceUniqueID)
             _serialDevicePath = State(initialValue: device.serialDevicePath)
             _nanoKVMBitrateKbps = State(initialValue: device.nanoKVMBitrateKbps)
-            _appleHighPerformance = State(initialValue: device.appleHighPerformance)
+            _appleScreenSharingMode = State(initialValue: device.appleScreenSharingMode)
         }
     }
 
@@ -183,8 +183,14 @@ public struct DeviceEditorView: View {
                 if kvmType == .appleScreenSharing {
                     GridRow {
                         Text("Mode")
-                        Toggle("High Performance (experimental)", isOn: $appleHighPerformance)
-                            .help("Streams a virtual display as video, as Screen Sharing's High Performance mode does. While you are connected, the Mac moves its windows to the virtual display and mutes its speakers.")
+                        Picker("Mode", selection: $appleScreenSharingMode) {
+                            ForEach(Device.AppleScreenSharingMode.allCases, id: \.self) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .help("High Performance (experimental) streams a virtual display as video, as Screen Sharing's High Performance mode does: while you are connected, the Mac moves its windows to the virtual display and mutes its speakers. Automatic uses it where the link can carry it, and Standard where it can't.")
                     }
                 }
             }
@@ -349,7 +355,6 @@ public struct DeviceEditorView: View {
         let resolvedVideoID = isUSBType ? videoDeviceUniqueID : nil
         let resolvedSerial = isUSBType ? serialDevicePath : nil
         let resolvedBitrate = kvmType == .nanoKVMLite ? nanoKVMBitrateKbps : nil
-        let resolvedHighPerformance = kvmType == .appleScreenSharing && appleHighPerformance
         switch mode {
         case .add:
             return Device(
@@ -363,7 +368,7 @@ public struct DeviceEditorView: View {
                 videoDeviceUniqueID: resolvedVideoID,
                 serialDevicePath: resolvedSerial,
                 nanoKVMBitrateKbps: resolvedBitrate,
-                appleHighPerformance: resolvedHighPerformance
+                appleScreenSharingMode: appleScreenSharingMode
             )
         case .edit(let existing):
             return Device(
@@ -379,7 +384,7 @@ public struct DeviceEditorView: View {
                 videoDeviceUniqueID: resolvedVideoID,
                 serialDevicePath: resolvedSerial,
                 nanoKVMBitrateKbps: resolvedBitrate,
-                appleHighPerformance: resolvedHighPerformance
+                appleScreenSharingMode: appleScreenSharingMode
             )
         }
     }

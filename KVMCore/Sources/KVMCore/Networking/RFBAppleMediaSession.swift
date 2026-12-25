@@ -25,6 +25,18 @@ final class RFBAppleMediaSession {
     /// The offer's size, which a refresh request names.
     private var size: (width: UInt16, height: UInt16) = (0, 0)
     private var lastHeard: ContinuousClock.Instant?
+    private var offeredAt: ContinuousClock.Instant?
+    private var lastPacket: ContinuousClock.Instant?
+    private var lastPicture: ContinuousClock.Instant?
+    /// When the one-way delay rose above `highDelay`, while it stays there.
+    private var delayHighSince: ContinuousClock.Instant?
+    /// Packets this recent mean the screen is moving.
+    private static let liveLimit: Duration = .seconds(1)
+    /// Longer than a keyframe takes to come, asked for every half second.
+    private static let noPictureLimit: Duration = .seconds(4)
+    /// A queue this deep for this long is one the Mac's 20 Mbit/s floor can't drain.
+    private static let highDelay = 0.5
+    private static let delayLimit: Duration = .seconds(3)
     private var lastReports: ContinuousClock.Instant?
     private var lastKeyframeRequest: ContinuousClock.Instant?
     private(set) var picturePackets = 0
@@ -46,6 +58,7 @@ final class RFBAppleMediaSession {
     func offered(width: Int, height: Int, at now: ContinuousClock.Instant = .now) {
         size = (UInt16(clamping: width), UInt16(clamping: height))
         lastHeard = now
+        offeredAt = now
     }
 
     /// Whether the picture's leg has heard nothing since the offer for too long.
@@ -61,9 +74,30 @@ final class RFBAppleMediaSession {
         picturePackets += 1
         macSSRC = rtp.ssrc
         feedback.received(ssrc: rtp.ssrc, timestamp: rtp.timestamp, at: now)
+        lastPacket = now
+        if feedback.delay > Self.highDelay {
+            delayHighSince = delayHighSince ?? now
+        } else {
+            delayHighSince = nil
+        }
         guard let picture = depacketizer.push(rtp) else { return nil }
         picturesOut += 1
+        lastPicture = now
         return picture
+    }
+
+    /// Why the link can't carry the stream, or nil. Judged only while packets arrive: a
+    /// still screen sends none, which says nothing about the link.
+    func overwhelmed(at now: ContinuousClock.Instant) -> String? {
+        guard let lastPacket, now - lastPacket < Self.liveLimit else { return nil }
+        // An offer restarts the Mac's stream, so it restarts the wait too.
+        if let since = [lastPicture, offeredAt].compactMap({ $0 }).max(), now - since >= Self.noPictureLimit {
+            return "no picture got through for \(Int((now - since).seconds)) seconds"
+        }
+        if let delayHighSince, now - delayHighSince >= Self.delayLimit {
+            return "pictures arrived over \(Int(feedback.delay * 1000)) ms late"
+        }
+        return nil
     }
 
     /// The decoder has `picture`: the Mac may predict a refresh from it.
@@ -118,17 +152,22 @@ final class RFBAppleMediaReceiver: @unchecked Sendable {
     private var lastLog = ContinuousClock.now
     private let onSilence: @Sendable () -> Void
     private var silenceReported = false
+    private let onOverwhelmed: @Sendable (String) -> Void
+    private var overwhelmReported = false
 
-    /// `onSilence` runs once if the picture's leg hears nothing for a while after an offer.
+    /// `onSilence` runs once if the picture's leg hears nothing for a while after an offer,
+    /// and `onOverwhelmed` once, with why, if the link can't carry the stream.
     init(
         offers: RFBAppleMediaOffers,
         mac: NWEndpoint.Host,
         ports: (audio: UInt16, video: UInt16),
         output: @escaping @Sendable (CMSampleBuffer) -> Void,
-        onSilence: @escaping @Sendable () -> Void
+        onSilence: @escaping @Sendable () -> Void,
+        onOverwhelmed: @escaping @Sendable (String) -> Void = { _ in }
     ) throws {
         self.ports = ports
         self.onSilence = onSilence
+        self.onOverwhelmed = onOverwhelmed
         session = try RFBAppleMediaSession(offers: offers, epoch: .now)
         decoder = RFBAppleHEVCDecoder(output: output)
         // The sound is not played; its leg is drained so its buffer never fills.
@@ -177,6 +216,10 @@ final class RFBAppleMediaReceiver: @unchecked Sendable {
         if !silenceReported, session.isSilent(at: now) {
             silenceReported = true
             onSilence()
+        }
+        if !overwhelmReported, let reason = session.overwhelmed(at: now) {
+            overwhelmReported = true
+            onOverwhelmed(reason)
         }
         if now - lastLog >= .seconds(10) {
             lastLog = now
