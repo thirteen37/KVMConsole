@@ -74,6 +74,11 @@ public final class RFBSession: KVMSession {
             onSampleBuffer: { [renderCoordinator] sampleBuffer in
                 renderCoordinator.enqueue(sampleBuffer)
             },
+            // Straight to the video layer: the framebuffer's copy, and the colour conversion
+            // Core Animation then does on the main thread, cost most of a core at 3K.
+            onMediaSampleBuffer: { [renderCoordinator] sampleBuffer in
+                renderCoordinator.enqueue(sampleBuffer, renderMode: .sampleBuffer)
+            },
             onVideoSize: { [weak self] videoSize in
                 Task { @MainActor in
                     guard let self, self.generation == myGeneration else { return }
