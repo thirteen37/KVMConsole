@@ -62,7 +62,7 @@ final class ViewerViewModelInputReleaseTests: XCTestCase {
 }
 
 @MainActor
-private final class MockKVMSession: KVMSession {
+final class MockKVMSession: KVMSession {
     var onStateChange: ((KVMSessionState) -> Void)?
     var onVideoSize: ((CGSize?) -> Void)?
     var onFlush: (() -> Void)?
@@ -87,7 +87,7 @@ private final class MockKVMSession: KVMSession {
     }
 }
 
-private struct StubPasswordStore: PasswordStore {
+struct StubPasswordStore: PasswordStore {
     func password(for account: String) throws -> String? { nil }
     func savePassword(_ password: String, for account: String) throws {}
     func deletePassword(for account: String) throws {}
