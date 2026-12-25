@@ -1,4 +1,3 @@
-import Accelerate
 @preconcurrency import AVFoundation
 @preconcurrency import CoreMedia
 import Foundation
@@ -22,14 +21,6 @@ public final class SampleBufferDisplay: SampleBufferDisplaying {
     public let layer: CALayer
     private let sampleLayer: AVSampleBufferDisplayLayer
     private var enqueuedCount = 0
-
-    /// When set, frames rendered through the `.directLatestFrame` (CPU) path are
-    /// downscaled so their longest side is at most this many pixels before the
-    /// `CGImage` is built. The minimap sets this so it pays a small (~target²)
-    /// allocation instead of duplicating the main display's full-resolution
-    /// (e.g. ~33 MB at 4K) per-frame copy. `nil` (the default, used by the main
-    /// display) keeps full resolution.
-    public var directFrameMaxDimension: CGFloat?
 
     public init() {
         layer = CALayer()
@@ -57,8 +48,6 @@ public final class SampleBufferDisplay: SampleBufferDisplaying {
             enqueueSampleBuffer(sampleBuffer, flushQueuedFrames: false)
         case .sampleBufferFlushingQueuedFrames:
             enqueueSampleBuffer(sampleBuffer, flushQueuedFrames: true)
-        case .directLatestFrame:
-            enqueueDirectFrame(sampleBuffer)
         }
     }
 
@@ -91,110 +80,6 @@ public final class SampleBufferDisplay: SampleBufferDisplaying {
         }
     }
 
-    private func enqueueDirectFrame(_ sampleBuffer: CMSampleBuffer) {
-        guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        guard let cgImage = makeOpaqueImage(from: imageBuffer, maxDimension: directFrameMaxDimension) else { return }
-        enqueuedCount += 1
-        if enqueuedCount == 1 || enqueuedCount % 120 == 0 {
-            KVMLog.video.info("Direct frame display count: \(self.enqueuedCount, privacy: .public)")
-        }
-
-        let display = { [layer, sampleLayer] in
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            sampleLayer.sampleBufferRenderer.flush()
-            sampleLayer.isHidden = true
-            sampleLayer.frame = layer.bounds
-            layer.contents = cgImage
-            CATransaction.commit()
-        }
-        if Thread.isMainThread {
-            display()
-        } else {
-            DispatchQueue.main.async(execute: display)
-        }
-    }
-
-    private func makeOpaqueImage(from pixelBuffer: CVImageBuffer, maxDimension: CGFloat?) -> CGImage? {
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        guard width > 0, height > 0 else { return nil }
-
-        let target = Self.targetSize(sourceWidth: width, sourceHeight: height, maxDimension: maxDimension)
-        let destinationBytesPerRow = target.width * 4
-
-        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
-
-        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
-        let sourceBytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
-        var data = Data(count: destinationBytesPerRow * target.height)
-
-        let copied = data.withUnsafeMutableBytes { destination -> Bool in
-            guard let destinationBase = destination.baseAddress else { return false }
-            if target.width == width, target.height == height {
-                // Full resolution: strip any row padding with a straight per-row copy.
-                for row in 0..<height {
-                    let source = baseAddress.advanced(by: row * sourceBytesPerRow)
-                    let rowDestination = destinationBase.advanced(by: row * destinationBytesPerRow)
-                    memcpy(rowDestination, source, destinationBytesPerRow)
-                }
-                return true
-            }
-            // Downscale. vImage scales row-for-row in the same top-down order as
-            // the source, so the resulting image matches the full-resolution path's
-            // orientation exactly (a CoreGraphics draw would risk a vertical flip).
-            var source = vImage_Buffer(
-                data: baseAddress,
-                height: vImagePixelCount(height),
-                width: vImagePixelCount(width),
-                rowBytes: sourceBytesPerRow
-            )
-            var dest = vImage_Buffer(
-                data: destinationBase,
-                height: vImagePixelCount(target.height),
-                width: vImagePixelCount(target.width),
-                rowBytes: destinationBytesPerRow
-            )
-            let error = vImageScale_ARGB8888(&source, &dest, nil, vImage_Flags(kvImageHighQualityResampling))
-            return error == kvImageNoError
-        }
-        guard copied else { return nil }
-
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.union(
-            CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
-        )
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-        return CGImage(
-            width: target.width,
-            height: target.height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: destinationBytesPerRow,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
-    }
-
-    /// Fits `(sourceWidth, sourceHeight)` within `maxDimension` on its longest
-    /// side, preserving aspect ratio. Returns the source size unchanged when
-    /// `maxDimension` is nil/non-positive or the source already fits (never
-    /// upscales).
-    static func targetSize(sourceWidth: Int, sourceHeight: Int, maxDimension: CGFloat?) -> (width: Int, height: Int) {
-        guard let maxDimension, maxDimension > 0 else { return (sourceWidth, sourceHeight) }
-        let longest = CGFloat(max(sourceWidth, sourceHeight))
-        guard longest > maxDimension else { return (sourceWidth, sourceHeight) }
-        let scale = maxDimension / longest
-        let width = max(1, Int((CGFloat(sourceWidth) * scale).rounded()))
-        let height = max(1, Int((CGFloat(sourceHeight) * scale).rounded()))
-        return (width, height)
-    }
-
     public func discardQueuedFrames() {
         let discard = { [sampleLayer] in sampleLayer.sampleBufferRenderer.flush() }
         if Thread.isMainThread {
@@ -225,7 +110,6 @@ public final class SampleBufferDisplay: SampleBufferDisplaying {
 public enum SampleBufferRenderMode: Sendable {
     case sampleBuffer
     case sampleBufferFlushingQueuedFrames
-    case directLatestFrame
 }
 
 public final class SampleBufferRenderCoordinator: @unchecked Sendable {
@@ -302,9 +186,7 @@ public final class SampleBufferRenderCoordinator: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// `renderMode`, where given, overrides the coordinator's for this frame.
-    public func enqueue(_ sampleBuffer: CMSampleBuffer, renderMode: SampleBufferRenderMode? = nil) {
-        let renderMode = renderMode ?? self.renderMode
+    public func enqueue(_ sampleBuffer: CMSampleBuffer) {
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
         lock.lock()

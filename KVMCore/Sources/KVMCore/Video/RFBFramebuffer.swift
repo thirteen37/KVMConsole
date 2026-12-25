@@ -8,6 +8,8 @@ public final class RFBFramebuffer: @unchecked Sendable {
 
     private var pixelBuffer: CVPixelBuffer?
     private var formatDescription: CMVideoFormatDescription?
+    /// Frames handed out: the video layer shows a buffer after the next update has drawn.
+    private var framePool: CVPixelBufferPool?
 
     public init() {}
 
@@ -46,6 +48,10 @@ public final class RFBFramebuffer: @unchecked Sendable {
             throw RFBError.malformedMessage("failed to create framebuffer format description")
         }
 
+        var newPool: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &newPool)
+        guard let newPool else { throw RFBError.malformedMessage("failed to allocate frame pool") }
+
         CVPixelBufferLockBaseAddress(newPixelBuffer, [])
         if let baseAddress = CVPixelBufferGetBaseAddress(newPixelBuffer) {
             memset(baseAddress, 0, CVPixelBufferGetBytesPerRow(newPixelBuffer) * height)
@@ -56,6 +62,7 @@ public final class RFBFramebuffer: @unchecked Sendable {
         self.height = height
         self.pixelBuffer = newPixelBuffer
         self.formatDescription = newFormatDescription
+        self.framePool = newPool
     }
 
     /// Locks the framebuffer once and exposes a `Writer` that aggregates
@@ -102,9 +109,24 @@ public final class RFBFramebuffer: @unchecked Sendable {
     }
 
     public func makeSampleBuffer(wireArrivalHostTime: CMTime? = nil) throws -> CMSampleBuffer {
-        guard let pixelBuffer, let formatDescription else {
+        guard let pixelBuffer, let formatDescription, let framePool else {
             throw RFBError.malformedMessage("framebuffer is not initialized")
         }
+        var frame: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, framePool, &frame)
+        guard let frame else { throw RFBError.malformedMessage("failed to allocate frame") }
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        CVPixelBufferLockBaseAddress(frame, [])
+        if let from = CVPixelBufferGetBaseAddress(pixelBuffer), let to = CVPixelBufferGetBaseAddress(frame) {
+            let fromRow = CVPixelBufferGetBytesPerRow(pixelBuffer), toRow = CVPixelBufferGetBytesPerRow(frame)
+            if fromRow == toRow {
+                memcpy(to, from, fromRow * height)
+            } else {
+                for row in 0..<height { memcpy(to + row * toRow, from + row * fromRow, width * 4) }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(frame, [])
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly)
 
         var timing = CMSampleTimingInfo(
             duration: .invalid,
@@ -114,7 +136,7 @@ public final class RFBFramebuffer: @unchecked Sendable {
         var sampleBuffer: CMSampleBuffer?
         let status = CMSampleBufferCreateReadyWithImageBuffer(
             allocator: kCFAllocatorDefault,
-            imageBuffer: pixelBuffer,
+            imageBuffer: frame,
             formatDescription: formatDescription,
             sampleTiming: &timing,
             sampleBufferOut: &sampleBuffer

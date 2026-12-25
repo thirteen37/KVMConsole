@@ -31,6 +31,17 @@ final class RFBAutomaticModeTests: XCTestCase {
         XCTAssertFalse(memory.fellBackRecently(device, at: start + .seconds(30 * 60)))
     }
 
+    /// A session that gave way tries High Performance again once the fallback is forgotten.
+    func test_highPerformanceIsTriedAgainWhenTheFallbackIsForgotten() {
+        var memory = RFBAutomaticModeMemory()
+        let device = UUID()
+        let start = ContinuousClock.now
+        XCTAssertNil(memory.retryAt(device))
+        memory.fellBack(device, at: start)
+        XCTAssertEqual(memory.retryAt(device), start + .seconds(30 * 60))
+        XCTAssertFalse(memory.fellBackRecently(device, at: memory.retryAt(device)!))
+    }
+
     /// The stream's own failures give way to Standard; the connection's don't.
     func test_onlyTheStreamsFailuresGiveWay() {
         XCTAssertEqual(RFBError.mediaStreamRefused(kind: 1, subCode: 1).mediaStreamReason, "another viewer is using it on this Mac")

@@ -29,6 +29,8 @@ public final class RFBSession: KVMSession {
     private var client: RFBClient?
     private var mouseMoveCoalescer: MouseMoveCoalescer?
     private var streamTask: Task<Void, Never>?
+    /// After Automatic gave way: back to High Performance once the fallback is forgotten.
+    private var retryTask: Task<Void, Never>?
     private var generation: Int = 0
     /// The viewer's window, which High Performance sizes the Mac's virtual display to.
     private var windowSize: (size: CGSize, scale: CGFloat)?
@@ -74,11 +76,6 @@ public final class RFBSession: KVMSession {
             profile: profile,
             onSampleBuffer: { [renderCoordinator] sampleBuffer in
                 renderCoordinator.enqueue(sampleBuffer)
-            },
-            // Straight to the video layer: the framebuffer's copy, and the colour conversion
-            // Core Animation then does on the main thread, cost most of a core at 3K.
-            onMediaSampleBuffer: { [renderCoordinator] sampleBuffer in
-                renderCoordinator.enqueue(sampleBuffer, renderMode: .sampleBuffer)
             },
             onVideoSize: { [weak self] videoSize in
                 Task { @MainActor in
@@ -142,6 +139,8 @@ public final class RFBSession: KVMSession {
 
     public func disconnect(updateState: Bool = true) {
         generation &+= 1
+        retryTask?.cancel()
+        retryTask = nil
         clearResources(cancelTask: true)
         if updateState {
             state = .disconnected
@@ -195,6 +194,17 @@ public final class RFBSession: KVMSession {
         Self.automaticModeMemory.fellBack(configuration.device.id)
         clearResources(cancelTask: false)
         start(configuration)
+        // Standard costs far more CPU, so it lasts only until the fallback is forgotten.
+        guard let retryAt = Self.automaticModeMemory.retryAt(configuration.device.id) else { return }
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            guard (try? await Task.sleep(until: retryAt)) != nil,
+                  let self, self.streamTask != nil, self.profile != self.baseProfile,
+                  !Self.automaticModeMemory.fellBackRecently(configuration.device.id) else { return }
+            KVMLog.rfb.info("RFB Automatic: trying High Performance again")
+            self.clearResources(cancelTask: true)
+            self.start(configuration)
+        }
     }
 
     private func finishDisconnected() {

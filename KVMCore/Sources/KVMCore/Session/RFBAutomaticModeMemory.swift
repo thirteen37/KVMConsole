@@ -12,6 +12,11 @@ struct RFBAutomaticModeMemory {
     }
 
     func fellBackRecently(_ device: UUID, at now: ContinuousClock.Instant = .now) -> Bool {
-        fellBack[device].map { now - $0 < Self.span } ?? false
+        retryAt(device).map { now < $0 } ?? false
+    }
+
+    /// When the device's fallback is forgotten, and High Performance may be tried again.
+    func retryAt(_ device: UUID) -> ContinuousClock.Instant? {
+        fellBack[device].map { $0 + Self.span }
     }
 }
