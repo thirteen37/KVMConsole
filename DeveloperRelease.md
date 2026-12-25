@@ -1,12 +1,12 @@
 # Developer Release Guide
 
-This repo ships two apps from one xcodegen project: the **macOS** app (Developer ID + notarization, distributed via the GitHub Release page) and the **iPadOS** app (App Store Connect upload to **TestFlight**). The macOS app is Developer ID, *not* Mac App Store — it never touches App Store Connect. "In sync" means matching version/build numbers and a shared release trigger, not a shared App Store record.
+This repo ships two apps from one xcodegen project: the **macOS** app (Developer ID + notarization, distributed via the GitHub Release page) and the **iPadOS** app (App Store Connect upload to **TestFlight**, made locally: CI no longer builds it, since GitHub's macOS runners were too scarce for a second release job). The macOS app is Developer ID, *not* Mac App Store — it never touches App Store Connect. "In sync" means matching version/build numbers and a shared release trigger, not a shared App Store record.
 
 GitHub Actions workflows:
 
 - `Test`: runs unit tests on pull requests, pushes to `main`, and manual dispatch. It does not require signing secrets.
 - `Build Developer ID App`: manually creates a Developer ID signed `.dmg` without notarization. Use this for release candidate validation.
-- `Release Notarized App` (`release.yml`): runs when a GitHub Release is published, or when manually dispatched for an existing release tag. It has three jobs: `version` resolves the tag and computes one shared build number; `macos` builds, notarizes, and staples a `.dmg` (drag-to-Applications disk image — both the app *and* the disk image are stapled) and uploads it to the GitHub Release page; `ios` builds and uploads the iPad app to TestFlight. Both platform jobs build the same tag with the same build number, so a single release publishes both.
+- `Release Notarized App` (`release.yml`): runs when a GitHub Release is published, or when manually dispatched for an existing release tag. It has two jobs: `version` resolves the tag and computes a build number; `macos` builds, notarizes, and staples a `.dmg` (drag-to-Applications disk image — both the app *and* the disk image are stapled) and uploads it to the GitHub Release page. The iPad app goes to TestFlight from a local `Scripts/build-testflight.sh` run (see Local TestFlight upload).
 
 ## Versioning
 
@@ -44,7 +44,7 @@ Shared / macOS (Developer ID + notarization):
 - `NOTARY_APPLE_ID`: Apple ID email used for notarization
 - `NOTARY_APP_PASSWORD`: Apple ID app-specific password
 
-iOS (TestFlight, App Store Connect API key — see the iOS TestFlight section below):
+iOS (TestFlight, App Store Connect API key — see the iOS TestFlight section below). CI no longer uses these; they are kept for when the TestFlight job comes back:
 
 - `APP_STORE_CONNECT_API_KEY_ID`: the Key ID of the App Store Connect API key
 - `APP_STORE_CONNECT_API_ISSUER_ID`: the Issuer ID for that key
@@ -115,7 +115,7 @@ ASC_KEY_PATH=/path/to/AuthKey_XXXXXXXXXX.p8 \
 Scripts/build-testflight.sh
 ```
 
-`BUILD_NUMBER` defaults to `date -u +%Y%m%d.%H%M%S` for local runs; CI injects the shared release build number. The build appears in the app's TestFlight tab once App Store Connect finishes processing.
+`BUILD_NUMBER` defaults to `date -u +%Y%m%d.%H%M%S`; to match a release's macOS build, pass the build number its `version` job logged. The build appears in the app's TestFlight tab once App Store Connect finishes processing.
 
 ## GitHub Release Flow
 
@@ -123,9 +123,9 @@ Scripts/build-testflight.sh
 2. Create and publish a GitHub Release for the desired tag.
 3. The `version` job resolves the tag and computes one shared build number (`YYYYMMDD.HHMMSS`).
 4. The `macos` job checks out the tag, imports the Developer ID certificate from GitHub Secrets, stores notarization credentials, runs `Scripts/build-developer-id.sh` (notarization enabled, carrying the shared build number), and uploads `KVMConsole-<tag>.dmg` to the release page.
-5. The `ios` job checks out the same tag, decodes the App Store Connect API key, and runs `Scripts/build-testflight.sh` to upload the iPad build to TestFlight with the same build number.
+5. For the iPad app, check out the tag locally and run `Scripts/build-testflight.sh` (see Local TestFlight upload).
 
-The release page asset is the final user-downloadable macOS `.dmg`; the iPad build lands in TestFlight.
+The release page asset is the final user-downloadable macOS `.dmg`; the iPad build lands in TestFlight from the local upload.
 
 Note: the marketing version (`MARKETING_VERSION` in `project.yml`) should match the git tag you release. A `1.0.0` tag already exists at an older commit — when releasing, either move it to the commit that includes these pipeline/version changes (`git tag -f 1.0.0 && git push -f origin 1.0.0`) or cut a newer tag and set `MARKETING_VERSION` to match.
 
