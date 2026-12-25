@@ -22,14 +22,13 @@ final class FirmwareUpdateModelTests: XCTestCase {
         XCTAssertNil(model.presentedDeviceID, "a background check never opens the sheet")
     }
 
-    func test_backgroundCheckStaysQuietWhenTheDeviceIsUnreachable() async {
-        let devices = StubDevices([nano.id: .unreachable])
-        let model = makeModel(devices)
+    func test_backgroundCheckKeepsTheErrorForTheRowWithoutOpeningTheSheet() async {
+        let model = makeModel(StubDevices([nano.id: .unreachable]))
 
         model.checkInBackground([nano])
 
-        await waitFor { devices.connected.contains(self.nano.id) }
-        await waitFor { model.status(for: self.nano) == nil }
+        await waitFor { model.status(for: self.nano) == .failed("Couldn't log in to Nano: unreachable") }
+        XCTAssertNil(model.presentedDeviceID)
     }
 
     func test_manualCheckOpensTheSheetAndReportsErrors() async {
@@ -38,7 +37,20 @@ final class FirmwareUpdateModelTests: XCTestCase {
         model.check(nano)
 
         XCTAssertEqual(model.presentedDeviceID, nano.id)
-        await waitFor { model.status(for: self.nano) == .failed("unreachable") }
+        await waitFor { model.status(for: self.nano) == .failed("Couldn't log in to Nano: unreachable") }
+    }
+
+    /// The device asks its vendor's server, so a timeout there usually means it has no internet.
+    func test_aVersionCheckThatTimesOutPointsAtTheDevicesInternetAccess() async {
+        let model = makeModel(StubDevices([nano.id: .checkFails(URLError(.timedOut))]))
+
+        model.check(nano)
+
+        await waitFor {
+            model.status(for: self.nano) == .failed(
+                "Nano didn't answer the update check in time. It asks Sipeed's update server, so make sure it can reach the internet."
+            )
+        }
     }
 
     func test_installWaitsForTheDeviceToComeBackThenReportsTheNewVersion() async {
@@ -49,6 +61,7 @@ final class FirmwareUpdateModelTests: XCTestCase {
 
         devices.onInstall = { devices.replies[self.nano.id] = .unreachable }
         model.install(nano)
+        XCTAssertNil(model.presentedDeviceID, "the sheet closes so other devices stay usable; the row shows progress")
         await waitFor { model.status(for: self.nano) == .restarting }
         devices.replies[nano.id] = .versions(current)
 
@@ -65,7 +78,7 @@ final class FirmwareUpdateModelTests: XCTestCase {
 
         model.install(nano)
 
-        await waitFor { model.status(for: self.nano) == .failed("bad signature") }
+        await waitFor { model.status(for: self.nano) == .failed("Nano couldn't install the update: bad signature") }
     }
 
     func test_dismissHidesTheSheetButKeepsTheResult() async {
@@ -97,7 +110,7 @@ final class FirmwareUpdateModelTests: XCTestCase {
 /// Stands in for the devices on the network: each answers with versions or is unreachable.
 @MainActor
 private final class StubDevices {
-    enum Reply { case versions(KVMFirmwareVersions), unreachable }
+    enum Reply { case versions(KVMFirmwareVersions), checkFails(Error), unreachable }
 
     var replies: [Device.ID: Reply]
     var installError: Error?
@@ -111,8 +124,11 @@ private final class StubDevices {
 
     func connect(_ device: Device) async throws -> KVMFirmwareUpdater {
         connected.append(device.id)
-        guard case .versions(let versions)? = replies[device.id] else {
-            throw GLKVMError.firmware("unreachable")
+        let versions: Result<KVMFirmwareVersions, Error>
+        switch replies[device.id] {
+        case .versions(let found)?: versions = .success(found)
+        case .checkFails(let error)?: versions = .failure(error)
+        case .unreachable?, nil: throw GLKVMError.firmware("unreachable")
         }
         return StubUpdater(versions: versions) { [weak self] in
             guard let self else { return }
@@ -124,9 +140,9 @@ private final class StubDevices {
 }
 
 private struct StubUpdater: KVMFirmwareUpdater {
-    let versions: KVMFirmwareVersions
+    let versions: Result<KVMFirmwareVersions, Error>
     let install: @MainActor @Sendable () async throws -> Void
 
-    func firmwareVersions() async throws -> KVMFirmwareVersions { versions }
+    func firmwareVersions() async throws -> KVMFirmwareVersions { try versions.get() }
     func installFirmwareUpdate() async throws { try await install() }
 }
