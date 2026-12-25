@@ -174,6 +174,7 @@ public final class RFBAppleAdaptiveDecoder {
         var previous = Block()
         var lastCoded: Int?
         var before = scan.at(width)
+        var tile = [UInt32](repeating: 0, count: 64)
         while true {
             if commands.past { throw Failure.overrun }
             let command = commands.get(3)
@@ -184,10 +185,10 @@ public final class RFBAppleAdaptiveDecoder {
                 guard index < tileUpdate.count else { throw Failure.bounds }
                 tileUpdate[index] = updates
                 copiedFrom[index] = -1
-                var tile = readTile(scan)
+                readTile(scan, into: &tile)
                 switch command {
                 case 0:
-                    tile = [UInt32](repeating: Self.white, count: 64)
+                    for i in 0..<64 { tile[i] = Self.white }
                 case 1:
                     if index >= 1 {
                         copiedFrom[index] = index - 1
@@ -211,7 +212,7 @@ public final class RFBAppleAdaptiveDecoder {
                         Self.masked(&data, &tile, set: pair.0, clear: pair.1)
                     } else {
                         if !reuse { single = Self.colour(&data) }
-                        tile = [UInt32](repeating: single, count: 64)
+                        for i in 0..<64 { tile[i] = single }
                     }
                 case 5:
                     let (block, saved) = try Self.expandBlock(&data, previous: previous, precisions: precisions, hasLast: lastCoded != nil)
@@ -271,6 +272,7 @@ public final class RFBAppleAdaptiveDecoder {
         let cbCount = min(body[2], 64)
         var bits = Bits(body, at: 3)
         var scan = Scan(rect: rect, across: tilesAcross)
+        var tile = [UInt32](repeating: 0, count: 64)
         while true {
             let index = scan.index
             guard index < tileUpdate.count else { throw Failure.bounds }
@@ -278,7 +280,7 @@ public final class RFBAppleAdaptiveDecoder {
             case 0:
                 break
             case 1:
-                var tile = readTile(scan)
+                readTile(scan, into: &tile)
                 let coded = Coded(
                     precision: precision[index],
                     y: Array(codedY[index * 64..<index * 64 + 64]),
@@ -292,13 +294,13 @@ public final class RFBAppleAdaptiveDecoder {
             case 2:
                 let from = copiedFrom[index]
                 if from >= 0, from < tileUpdate.count, tileUpdate[from] == tileUpdate[index] {
-                    var tile = readTile(scan)
+                    readTile(scan, into: &tile)
                     copy(into: &tile, at: copiedAt[index])
                     writeTile(scan, tile)
                 }
             default:
                 let entry = bits.bit() ? drawn &+ 1 : UInt16(bits.get(16))
-                var tile = readTile(scan)
+                readTile(scan, into: &tile)
                 drawCached(entry, tables, &tile)
                 writeTile(scan, tile)
             }
@@ -315,14 +317,14 @@ public final class RFBAppleAdaptiveDecoder {
 
     // MARK: Framebuffer
 
-    private func readTile(_ scan: Scan) -> [UInt32] {
-        var tile = [UInt32](repeating: Self.black, count: 64)
+    /// The tile at `scan`, black past the framebuffer's edge.
+    private func readTile(_ scan: Scan, into tile: inout [UInt32]) {
         let (w, h) = scan.clipped
+        for i in 0..<64 { tile[i] = Self.black }
         for row in 0..<h {
             let start = (scan.y + row) * width + scan.x
             for column in 0..<w { tile[row * 8 + column] = pixels[start + column] }
         }
-        return tile
     }
 
     private func writeTile(_ scan: Scan, _ tile: [UInt32]) {
@@ -711,17 +713,31 @@ public final class RFBAppleAdaptiveDecoder {
     // MARK: Inverse transform
 
     static func inverse(_ block: Block, _ tables: Tables, _ tile: inout [UInt32]) {
-        let y = idct(block.y, tables.luminance)
-        let cb = idct(block.cb, tables.chrominance)
-        let cr = idct(block.cr, tables.chrominance)
-        for i in 0..<64 { tile[i] = ycc(y[i], cb[i], cr[i]) }
+        // Thousands of tiles a frame: no allocation per tile.
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 192) { samples in
+            let y = samples.baseAddress!, cb = y + 64, cr = y + 128
+            idct(block.y, tables.luminance, into: y)
+            idct(block.cb, tables.chrominance, into: cb)
+            idct(block.cr, tables.chrominance, into: cr)
+            tile.withUnsafeMutableBufferPointer { tile in
+                for i in 0..<64 { tile[i] = ycc(y[i], cb[i], cr[i]) }
+            }
+        }
+    }
+
+    static func idct(_ coefficients: [Int16], _ quantization: [Int32]) -> [UInt8] {
+        [UInt8](unsafeUninitializedCapacity: 64) { samples, count in
+            idct(coefficients, quantization, into: samples.baseAddress!)
+            count = 64
+        }
     }
 
     /// The JPEG reference library's integer inverse DCT (`jidctint.c`) and range limit.
-    static func idct(_ coefficients: [Int16], _ quantization: [Int32]) -> [UInt8] {
+    static func idct(_ coefficients: [Int16], _ quantization: [Int32], into samples: UnsafeMutablePointer<UInt8>) {
         let constBits: Int64 = 13, pass1Bits: Int64 = 2
         func descale(_ x: Int64, _ n: Int64) -> Int64 { (x + (1 << (n - 1))) >> n }
-        func butterfly(_ v: [Int64]) -> [Int64] {
+        /// Eight values in, eight out, in place.
+        func butterfly(_ v: UnsafeMutablePointer<Int64>) {
             let z1 = (v[2] + v[6]) * 4433
             let tmp2 = z1 + v[6] * -15137
             let tmp3 = z1 + v[2] * 6270
@@ -743,7 +759,8 @@ public final class RFBAppleAdaptiveDecoder {
             t1 += b2 + b4
             t2 += b2 + b3
             t3 += b1 + b4
-            return [tmp10 + t3, tmp11 + t2, tmp12 + t1, tmp13 + t0, tmp13 - t0, tmp12 - t1, tmp11 - t2, tmp10 - t3]
+            (v[0], v[1], v[2], v[3]) = (tmp10 + t3, tmp11 + t2, tmp12 + t1, tmp13 + t0)
+            (v[4], v[5], v[6], v[7]) = (tmp13 - t0, tmp12 - t1, tmp11 - t2, tmp10 - t3)
         }
         func limit(_ x: Int64) -> UInt8 {
             let i = UInt32(truncatingIfNeeded: Int32(truncatingIfNeeded: x) & 1023)
@@ -754,33 +771,41 @@ public final class RFBAppleAdaptiveDecoder {
             default: return UInt8(i - 896)
             }
         }
-        var workspace = [Int32](repeating: 0, count: 64)
-        for column in 0..<8 {
-            func at(_ row: Int) -> Int64 {
-                Int64(coefficients[row * 8 + column]) * Int64(quantization[row * 8 + column])
+        coefficients.withUnsafeBufferPointer { coefficients in
+        quantization.withUnsafeBufferPointer { quantization in
+        withUnsafeTemporaryAllocation(of: Int32.self, capacity: 64) { workspace in
+        withUnsafeTemporaryAllocation(of: Int64.self, capacity: 8) { v in
+            let v = v.baseAddress!
+            for column in 0..<8 {
+                func at(_ row: Int) -> Int64 {
+                    Int64(coefficients[row * 8 + column]) * Int64(quantization[row * 8 + column])
+                }
+                if (1..<8).allSatisfy({ coefficients[$0 * 8 + column] == 0 }) {
+                    let dc = Int32(truncatingIfNeeded: at(0) << pass1Bits)
+                    for row in 0..<8 { workspace[row * 8 + column] = dc }
+                    continue
+                }
+                for row in 0..<8 { v[row] = at(row) }
+                butterfly(v)
+                for row in 0..<8 {
+                    workspace[row * 8 + column] = Int32(truncatingIfNeeded: descale(v[row], constBits - pass1Bits))
+                }
             }
-            if (1..<8).allSatisfy({ coefficients[$0 * 8 + column] == 0 }) {
-                let dc = Int32(truncatingIfNeeded: at(0) << pass1Bits)
-                for row in 0..<8 { workspace[row * 8 + column] = dc }
-                continue
-            }
-            let out = butterfly((0..<8).map(at))
             for row in 0..<8 {
-                workspace[row * 8 + column] = Int32(truncatingIfNeeded: descale(out[row], constBits - pass1Bits))
+                let line = row * 8
+                if (1..<8).allSatisfy({ workspace[line + $0] == 0 }) {
+                    let value = limit(descale(Int64(workspace[line]), pass1Bits + 3))
+                    for i in 0..<8 { samples[line + i] = value }
+                    continue
+                }
+                for i in 0..<8 { v[i] = Int64(workspace[line + i]) }
+                butterfly(v)
+                for i in 0..<8 { samples[line + i] = limit(descale(v[i], constBits + pass1Bits + 3)) }
             }
         }
-        var samples = [UInt8](repeating: 0, count: 64)
-        for row in 0..<8 {
-            let line = workspace[row * 8..<row * 8 + 8]
-            if line.dropFirst().allSatisfy({ $0 == 0 }) {
-                let value = limit(descale(Int64(line[row * 8]), pass1Bits + 3))
-                for i in 0..<8 { samples[row * 8 + i] = value }
-                continue
-            }
-            let out = butterfly(line.map { Int64($0) })
-            for i in 0..<8 { samples[row * 8 + i] = limit(descale(out[i], constBits + pass1Bits + 3)) }
         }
-        return samples
+        }
+        }
     }
 
     // MARK: Scan

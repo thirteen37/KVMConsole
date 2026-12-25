@@ -44,25 +44,17 @@ struct VideoRenderView: NSViewRepresentable {
 struct MinimapVideoRenderView: NSViewRepresentable {
     let renderCoordinator: SampleBufferRenderCoordinator
 
-    /// The minimap is at most `MinimapView.maxSize` (200 pt) on its longest side;
-    /// at up to 2× Retina that is 400 px. Capping the `.directLatestFrame` CPU
-    /// frame at this size avoids duplicating the main display's full-resolution
-    /// per-frame copy just to render a thumbnail.
-    private static let maxPixelDimension: CGFloat = 400
-
     func makeCoordinator() -> Coordinator {
         Coordinator(renderCoordinator: renderCoordinator)
     }
 
     func makeNSView(context: Context) -> SampleBufferDisplayView {
         let view = SampleBufferDisplayView()
-        view.display.directFrameMaxDimension = Self.maxPixelDimension
         context.coordinator.renderCoordinator.attachMinimap(display: view.display)
         return view
     }
 
     func updateNSView(_ nsView: SampleBufferDisplayView, context: Context) {
-        nsView.display.directFrameMaxDimension = Self.maxPixelDimension
         context.coordinator.renderCoordinator.attachMinimap(display: nsView.display)
     }
 

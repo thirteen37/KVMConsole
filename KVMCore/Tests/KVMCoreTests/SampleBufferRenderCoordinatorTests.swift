@@ -8,30 +8,15 @@ final class SampleBufferRenderCoordinatorTests: XCTestCase {
     /// display, so we can assert exactly which frames each channel received.
     private final class FakeDisplay: SampleBufferDisplaying {
         private(set) var enqueuedPTS: [CMTime] = []
-        private(set) var enqueuedModes: [SampleBufferRenderMode] = []
         private(set) var flushCount = 0
 
         func enqueue(_ sampleBuffer: CMSampleBuffer, renderMode: SampleBufferRenderMode) {
             enqueuedPTS.append(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
-            enqueuedModes.append(renderMode)
         }
 
         func flush() {
             flushCount += 1
         }
-    }
-
-    /// RFB's framebuffer is one buffer painted in place, so it is copied out to show; High
-    /// Performance's decoded frames are each their own and go to the video layer as they are.
-    func test_aFrameCanNameItsOwnRenderMode() throws {
-        let coordinator = SampleBufferRenderCoordinator(renderMode: .directLatestFrame)
-        let main = FakeDisplay()
-        coordinator.attach(display: main)
-
-        coordinator.enqueue(try makeSampleBuffer(pts: CMTime(value: 1, timescale: 60)))
-        coordinator.enqueue(try makeSampleBuffer(pts: CMTime(value: 2, timescale: 60)), renderMode: .sampleBuffer)
-
-        XCTAssertEqual(main.enqueuedModes, [.directLatestFrame, .sampleBuffer])
     }
 
     func test_attachMinimapDoesNotDetachMainDisplay_andSingleEnqueueReachesBoth() throws {

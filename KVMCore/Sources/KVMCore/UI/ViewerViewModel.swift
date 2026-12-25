@@ -47,7 +47,7 @@ public final class ViewerViewModel: ObservableObject {
         session injectedSession: (any KVMSession)? = nil,
         onConnected: ((Device.ID) -> Void)? = nil
     ) {
-        let renderCoordinator = SampleBufferRenderCoordinator(renderMode: Self.renderMode(for: device.kvmType))
+        let renderCoordinator = SampleBufferRenderCoordinator()
         self.device = device
         self.passwordStore = passwordStore
         self.onConnected = onConnected
@@ -102,15 +102,6 @@ public final class ViewerViewModel: ObservableObject {
         }
 
         attemptAutoConnect()
-    }
-
-    private static func renderMode(for kvmType: Device.KVMType) -> SampleBufferRenderMode {
-        switch kvmType {
-        case .appleScreenSharing, .vnc:
-            return .directLatestFrame
-        case .nanoKVMLite, .nanoKVMUSB, .comet:
-            return .sampleBuffer
-        }
     }
 
     public var isStreaming: Bool { session.isStreaming }

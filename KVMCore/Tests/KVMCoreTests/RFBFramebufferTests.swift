@@ -56,4 +56,20 @@ final class RFBFramebufferTests: XCTestCase {
         XCTAssertEqual(CVPixelBufferGetWidth(imageBuffer), 4)
         XCTAssertEqual(CVPixelBufferGetHeight(imageBuffer), 3)
     }
+
+    /// The video layer may still be showing a frame when the next update draws.
+    func test_aSampleBufferKeepsItsPictureWhenTheFramebufferChanges() throws {
+        let framebuffer = RFBFramebuffer()
+        try framebuffer.resize(width: 1, height: 1)
+        let rect = RFBRectangle(x: 0, y: 0, width: 1, height: 1, encoding: RFBEncoding.raw.rawValue)
+        try framebuffer.applyRaw(rect: rect, bytes: Data([1, 2, 3, 255]))
+        let sampleBuffer = try framebuffer.makeSampleBuffer()
+        try framebuffer.applyRaw(rect: rect, bytes: Data([9, 9, 9, 255]))
+
+        let imageBuffer = try XCTUnwrap(CMSampleBufferGetImageBuffer(sampleBuffer))
+        CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(imageBuffer))
+        XCTAssertEqual(Data(bytes: base, count: 4), Data([1, 2, 3, 255]))
+    }
 }

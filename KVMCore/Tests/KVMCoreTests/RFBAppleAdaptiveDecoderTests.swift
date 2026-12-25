@@ -258,6 +258,32 @@ final class RFBAppleAdaptiveDecoderTests: XCTestCase {
         }
     }
 
+    /// Busy blocks through the whole transform, against what the reference port gave.
+    func test_busyBlocksInvertAsTheReferencePortDid() {
+        var seed: UInt64 = 0x9e37_79b9_7f4a_7c15
+        func next() -> UInt64 {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return seed >> 33
+        }
+        let tables = Decoder.Tables(
+            luminance: (0..<64).map { _ in Int32(next() % 40 + 1) },
+            chrominance: (0..<64).map { _ in Int32(next() % 40 + 1) }
+        )
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        var tile = [UInt32](repeating: 0, count: 64)
+        for _ in 0..<500 {
+            var block = Decoder.Block()
+            for k in 0..<64 where next() % 3 == 0 {
+                block.y[k] = Int16(truncatingIfNeeded: Int(next() % 512) - 256)
+                block.cb[k] = Int16(truncatingIfNeeded: Int(next() % 64) - 32)
+                block.cr[k] = Int16(truncatingIfNeeded: Int(next() % 64) - 32)
+            }
+            Decoder.inverse(block, tables, &tile)
+            for pixel in tile { hash = (hash ^ UInt64(pixel)) &* 0x100_0000_01b3 }
+        }
+        XCTAssertEqual(hash, 1_572_632_066_973_728_569)
+    }
+
     func test_bgraBytesCopyTheRectangle() throws {
         let d = try decoder(16, 8)
         var c = one(0), data = Writer()
