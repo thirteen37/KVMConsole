@@ -49,7 +49,14 @@ struct RFBAppleSRTPKeys {
         for byte in 0..<4 { iv[4 + byte] ^= UInt8(truncatingIfNeeded: ssrc >> (24 - 8 * byte)) }
         for byte in 0..<6 { iv[8 + byte] ^= UInt8(truncatingIfNeeded: index >> (40 - 8 * byte)) }
         let stream = try Self.keystream(cipher, iv: iv, count: data.count)
-        return Data(zip(data, stream).map { $0 ^ $1 })
+        // In place over raw bytes, which vectorizes; a zip over `Data` went byte by byte.
+        var out = data
+        out.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            stream.withUnsafeBytes { (stream: UnsafeRawBufferPointer) in
+                for i in 0..<out.count { out[i] ^= stream[i] }
+            }
+        }
+        return out
     }
 
     func tag(_ parts: Data...) -> Data {

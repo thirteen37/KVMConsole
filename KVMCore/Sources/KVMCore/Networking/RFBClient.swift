@@ -20,6 +20,8 @@ public actor RFBClient {
     private let device: Device
     private let profile: RFBSessionProfile
     private let onSampleBuffer: SampleBufferHandler
+    /// High Performance's decoded frames: each a buffer of its own, unlike the framebuffer.
+    private let onMediaSampleBuffer: SampleBufferHandler
     private let onVideoSize: VideoSizeHandler
     private let onAuthenticated: AuthenticatedHandler
     private let onRoundTrip: RoundTripHandler
@@ -82,6 +84,7 @@ public actor RFBClient {
         device: Device,
         profile: RFBSessionProfile,
         onSampleBuffer: @escaping SampleBufferHandler,
+        onMediaSampleBuffer: SampleBufferHandler? = nil,
         onVideoSize: @escaping VideoSizeHandler,
         onAuthenticated: @escaping AuthenticatedHandler = {},
         onRoundTrip: @escaping RoundTripHandler = { _ in },
@@ -90,6 +93,7 @@ public actor RFBClient {
         self.device = device
         self.profile = profile
         self.onSampleBuffer = onSampleBuffer
+        self.onMediaSampleBuffer = onMediaSampleBuffer ?? onSampleBuffer
         self.onVideoSize = onVideoSize
         self.onAuthenticated = onAuthenticated
         self.onRoundTrip = onRoundTrip
@@ -749,7 +753,7 @@ public actor RFBClient {
             throw RFBError.mediaStreamUnreachable("the Mac's address is unknown")
         }
         mediaReceiver = try RFBAppleMediaReceiver(
-            offers: mediaOffers, mac: mac, ports: (audio, video), output: onSampleBuffer,
+            offers: mediaOffers, mac: mac, ports: (audio, video), output: onMediaSampleBuffer,
             onSilence: { [weak self] in Task { await self?.mediaFellSilent(port: video) } },
             onOverwhelmed: { [weak self] reason in Task { await self?.mediaOverwhelmed(reason) } }
         )

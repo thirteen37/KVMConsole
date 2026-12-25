@@ -302,7 +302,9 @@ public final class SampleBufferRenderCoordinator: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func enqueue(_ sampleBuffer: CMSampleBuffer) {
+    /// `renderMode`, where given, overrides the coordinator's for this frame.
+    public func enqueue(_ sampleBuffer: CMSampleBuffer, renderMode: SampleBufferRenderMode? = nil) {
+        let renderMode = renderMode ?? self.renderMode
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
         lock.lock()
