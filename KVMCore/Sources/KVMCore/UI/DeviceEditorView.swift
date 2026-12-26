@@ -190,7 +190,7 @@ public struct DeviceEditorView: View {
                         }
                         .labelsHidden()
                         .fixedSize()
-                        .help("High Performance (experimental) streams a virtual display as video, as Screen Sharing's High Performance mode does: while you are connected, the Mac moves its windows to the virtual display and mutes its speakers. Automatic uses it where the link can carry it, and Standard where it can't.")
+                        .help("High Performance (experimental) streams a virtual display as video, as Screen Sharing's High Performance mode does: while you are connected, the Mac moves its windows to the virtual display and its sound plays here instead of on its speakers. Automatic uses it where the link can carry it, and Standard where it can't.")
                     }
                 }
             }

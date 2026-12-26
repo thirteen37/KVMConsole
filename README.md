@@ -20,15 +20,16 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 - iPadOS support with better hardware keyboard, modifier-key, pointer, and scrolling behavior
 - Pinch-to-zoom on the remote video with a bottom-right minimap; pinching also pans (the grabbed video point follows the fingers), and the viewport follows the remote cursor toward the edges when zoomed in
 - Local cursor overlay for RFB sessions when the remote server does not include a cursor in the framebuffer
-- Direct latest-frame rendering for RFB sessions to reduce visible keyboard and mouse echo latency
+- RFB frames are shown on the same video layer as H.264 and HEVC, so the GPU does the colour conversion and the CPU stays free for decoding
 - macOS fullscreen viewer with triple-Escape to exit
 - Connection heartbeat with automatic state surfacing in the UI
+- Streams keep running in windows left alone in the background: macOS App Nap is held off while a viewer connects or streams
 
 ## Supported connection types
 
 - NanoKVM (Lite): IP-based NanoKVM with native H.264 video and HID control
 - NanoKVM USB (macOS only): Sipeed USB capture stick — UVC video plus CH9329 serial keyboard/mouse over USB
-- GL.iNet Comet: GLKVM/WebRTC video, keyboard/mouse input, clipboard, and ATX power controls
+- GL.iNet Comet: GLKVM H.264 video over its media WebSocket, keyboard/mouse input, clipboard, and ATX power controls
 - Apple Screen Sharing: macOS built-in Screen Sharing on port 5900 using a macOS account and password
 - VNC: standard RFB/VNC password authentication for compatible VNC servers
 
@@ -78,7 +79,7 @@ To produce a locally signed build (no notarization):
 NOTARIZE=0 Scripts/build-developer-id.sh
 ```
 
-The app is mostly built on Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security, Network). GLKVM WebRTC support uses the `stasel/WebRTC` Swift package. RFB/VNC support is implemented in Swift over plain TCP with Apple Diffie-Hellman and standard VNC authentication, ZRLE/Raw/CopyRect decoding, and a direct latest-frame render path for decoded framebuffers.
+The app is built only on Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security, CryptoKit, Network), with no external Swift packages. RFB/VNC support is implemented in Swift: Apple Diffie-Hellman and standard VNC authentication, Apple's encrypted record layer, Apple Adaptive/ZRLE/Raw/CopyRect decoding, and High Performance's HEVC video and sound over SRTP/UDP, decoded with VideoToolbox and AVFoundation.
 
 ## Project layout
 
@@ -98,12 +99,12 @@ KVMConsoleiPad/
   Resources/     iPadOS Info.plist, entitlements
 KVMConsoleTests/    macOS XCTest unit tests
 KVMConsoleiPadTests/  iPadOS XCTest unit tests
-Scripts/         Signed/notarized macOS build pipeline
+Scripts/         Signed/notarized macOS build and local TestFlight upload
 ```
 
 ## Releasing
 
-See [`DeveloperRelease.md`](DeveloperRelease.md) for the Developer ID signing and notarization workflow used by the GitHub Actions release pipeline.
+See [`DeveloperRelease.md`](DeveloperRelease.md) for the macOS release pipeline (Developer ID signing and notarization in GitHub Actions) and the local TestFlight upload of the iPad app.
 
 ## License
 

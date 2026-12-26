@@ -106,7 +106,7 @@ The iPad app is uploaded to TestFlight via App Store Connect using an **App Stor
 
 ### Local TestFlight upload
 
-De-risk CI by running a local upload first with a personal API key (`.p8` downloaded from App Store Connect):
+Upload with a personal API key (`.p8` downloaded from App Store Connect):
 
 ```sh
 ASC_KEY_ID=XXXXXXXXXX \
@@ -127,7 +127,7 @@ Scripts/build-testflight.sh
 
 The release page asset is the final user-downloadable macOS `.dmg`; the iPad build lands in TestFlight from the local upload.
 
-Note: the marketing version (`MARKETING_VERSION` in `project.yml`) should match the git tag you release. A `1.0.0` tag already exists at an older commit — when releasing, either move it to the commit that includes these pipeline/version changes (`git tag -f 1.0.0 && git push -f origin 1.0.0`) or cut a newer tag and set `MARKETING_VERSION` to match.
+Tags are the bare marketing version, with no `v` (e.g. `2.0.0`), and must match `MARKETING_VERSION` in `project.yml` at the tagged commit: bump it in the release commit.
 
 ## Manual Release Retry
 

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Native Swift/SwiftUI client for hardware KVM-over-IP devices. It originated as a **NanoKVM** client and is now branded as **KVM Console**, with shared backend abstractions for NanoKVM and GLKVM devices. Two app targets — macOS (`KVMConsole`) and iPadOS (`KVMConsoleiPad`) — share a local Swift package `KVMCore` for networking, session, video decode, HID reports, persistence, and the cross-platform SwiftUI views. Both apps ship under bundle ID `io.lyx.KVMConsole`.
+Native Swift/SwiftUI client for hardware KVM-over-IP devices. It originated as a **NanoKVM** client and is now branded as **KVM Console**, with shared backend abstractions for NanoKVM, GLKVM, Apple Screen Sharing and VNC (RFB) hosts. Two app targets — macOS (`KVMConsole`) and iPadOS (`KVMConsoleiPad`) — share a local Swift package `KVMCore` for networking, session, video decode, HID reports, persistence, and the cross-platform SwiftUI views. Both apps ship under bundle ID `io.lyx.KVMConsole`.
 
 ## Build / test
 
@@ -41,19 +41,21 @@ Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Re
 - macOS 15 / iPadOS 26 deployment target
 - iPadOS app: `TARGETED_DEVICE_FAMILY=2` (iPad only — no iPhone, no Catalyst)
 - macOS app: hardened runtime, **not** sandboxed (the App Sandbox was dropped to get raw `/dev/cu.*` access for NanoKVM USB); the only entitlement is `device.camera`
-- No external Swift packages — only Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security)
+- No external Swift packages — only Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security, CryptoKit, Network)
 
 ## Layout
 
 `KVMCore/` — local Swift package, depended on by both app targets.
 `Sources/KVMCore/`
 - `Models/` — `Device`, `SavedDevicesStore`
-- `Networking/` — `NanoKVMClient` (REST, JWT), `GLKVMClient` (PiKVM-style REST), `ControlSocket` / `GLKVMControlSocket`, `H264StreamSocket`, `NanoKVMPasswordEncryptor`
-- `Session/` — `KVMSession`, `NanoKVMSession`, `GLKVMSession`, and `KVMSessionFactory`
-- `Video/` — `H264Decoder` (VideoToolbox), `H264AnnexBParser`, `SampleBufferDisplay` (shared `AVSampleBufferDisplayLayer` config)
-- `Input/` — `HIDKeyboardReport`, `HIDMouseReport`, `HIDModifierBit`, `MouseScrollAccumulator`, `MouseCoordinateMapper`, `TripleEscapeDetector`
+- `Networking/` — `NanoKVMClient` (REST, JWT), `GLKVMClient` (PiKVM-style REST), `ControlSocket` / `GLKVMControlSocket`, `H264StreamSocket`, `GLKVMH264MediaSocket`, `NanoKVMPasswordEncryptor`; RFB: `RFBClient`, `RFBProtocol`, `RFBAuthentication`, `RFBAppleRecordLayer` (Apple's encrypted session), and High Performance's `RFBAppleMedia` / `RFBAppleMediaSession` / `RFBAppleSRTP` / `RFBAppleHEVCDepacketizer`
+- `Session/` — `KVMSession`, `NanoKVMSession`, `GLKVMSession`, `RFBSession` (with `RFBAutomaticModeMemory` for Automatic mode), `KVMSessionFactory`, `KVMFirmwareUpdater`, `NanoKVMBitrateController`
+- `NanoKVMUSB/` — UVC capture plus CH9329 serial HID for the NanoKVM USB stick (macOS only)
+- `Video/` — `H264Decoder` (VideoToolbox), `H264AnnexBParser`, `RFBAppleHEVCDecoder`, `RFBAppleAdaptiveDecoder` (Apple Standard, CPU), `RFBZRLEDecoder`, `RFBFramebuffer` (RFB frames into pooled pixel buffers), `SampleBufferDisplay` (shared `AVSampleBufferDisplayLayer` config)
+- `Audio/` — `RFBAppleSound` (High Performance sound)
+- `Input/` — `HIDKeyboardReport`, `HIDMouseReport`, `HIDModifierBit`, `MouseMoveCoalescer`, `TripleEscapeDetector`
 - `Persistence/` — `KeychainPasswordStore`
-- `UI/` — `ConnectionManagerView`, `DeviceEditorView`, `ViewerViewModel`, `ViewerZoomState` (pinch/pan state shared by both viewers), `MinimapView` (overlay shown while zoomed) — pure SwiftUI, used by both apps
+- `UI/` — `ConnectionManagerView`, `DeviceEditorView`, `FirmwareUpdateModel` / `FirmwareUpdateView`, `ViewerViewModel` (also holds off App Nap while connecting or streaming), `ViewerZoomState` (pinch/pan state shared by both viewers), `MinimapView` (overlay shown while zoomed) — pure SwiftUI, used by both apps
 
 `KVMConsole/` — macOS app target.
 - `App/KVMConsoleApp.swift` — two-window SwiftUI entry (Connections + Viewer `WindowGroup`)
