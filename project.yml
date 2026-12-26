@@ -44,6 +44,10 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSMinimumSystemVersion: "15.0"
         NSHumanReadableCopyright: "© 2026 Yu-Xi Lim"
+        # KVMs serve plain HTTP, often under full domain names (e.g. Tailscale's *.ts.net),
+        # which ATS would otherwise block. Matches the iPad target.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "KVM Console connects to your KVM device over the local network."
         NSCameraUsageDescription: "KVM Console captures live video from your USB KVM stick (NanoKVM USB)."
     entitlements:
