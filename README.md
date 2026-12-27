@@ -80,6 +80,12 @@ To produce a locally signed build (no notarization):
 NOTARIZE=0 Scripts/build-developer-id.sh
 ```
 
+To build it and install it to `/Applications`, replacing the copy there (quit the app first):
+
+```sh
+make install
+```
+
 To build the iPad and iPhone app and upload it to TestFlight (one build covers both):
 
 ```sh
