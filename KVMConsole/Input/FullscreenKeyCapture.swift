@@ -6,15 +6,11 @@ import KVMCore
 @MainActor
 final class FullscreenKeyCaptureCoordinator {
     private static let escapeKeyCode: UInt16 = 53
-    private static let topEdgeRevealZone: CGFloat = 4
-    private static let topEdgeHideZone: CGFloat = 60
 
     private let isCapturing: @MainActor () -> Bool
     private let allowsKeyRepeat: Bool
     private let onKeyboardReport: @MainActor (HIDKeyboardReport) -> Void
     private let onTripleEscape: @MainActor () -> Void
-    private let onTopEdgeHover: @MainActor () -> Void
-    private let onTopEdgeLeft: @MainActor () -> Void
     private let onCaptureModeChange: @MainActor (FullscreenKeyCaptureMode) -> Void
 
     private let keyTranslator = KeyEventTranslator()
@@ -24,7 +20,6 @@ final class FullscreenKeyCaptureCoordinator {
     private var eventTap: CFMachPort?
     private var eventTapRunLoopSource: CFRunLoopSource?
     private var savedPresentationOptions: NSApplication.PresentationOptions?
-    private var savedAcceptsMouseMovedEvents: Bool?
     private var captureMode: FullscreenKeyCaptureMode = .off
 
     init(
@@ -32,16 +27,12 @@ final class FullscreenKeyCaptureCoordinator {
         allowsKeyRepeat: Bool,
         onKeyboardReport: @escaping @MainActor (HIDKeyboardReport) -> Void,
         onTripleEscape: @escaping @MainActor () -> Void,
-        onTopEdgeHover: @escaping @MainActor () -> Void,
-        onTopEdgeLeft: @escaping @MainActor () -> Void,
         onCaptureModeChange: @escaping @MainActor (FullscreenKeyCaptureMode) -> Void
     ) {
         self.isCapturing = isCapturing
         self.allowsKeyRepeat = allowsKeyRepeat
         self.onKeyboardReport = onKeyboardReport
         self.onTripleEscape = onTripleEscape
-        self.onTopEdgeHover = onTopEdgeHover
-        self.onTopEdgeLeft = onTopEdgeLeft
         self.onCaptureModeChange = onCaptureModeChange
     }
 
@@ -49,27 +40,29 @@ final class FullscreenKeyCaptureCoordinator {
         guard localMonitor == nil, eventTap == nil else { return }
         self.window = window
 
-        savedPresentationOptions = NSApp.presentationOptions
-        NSApp.presentationOptions = [
+        // Add to the options rather than replace them: full screen's own include
+        // `.autoHideToolbar`, which slides the toolbar over the video with the menu bar.
+        let presentationOptions = NSApp.presentationOptions
+        savedPresentationOptions = presentationOptions
+        NSApp.presentationOptions = presentationOptions.union([
             .autoHideMenuBar,
             .autoHideDock,
             .disableProcessSwitching,
             .disableHideApplication,
             .disableForceQuit
-        ]
-
-        savedAcceptsMouseMovedEvents = window.acceptsMouseMovedEvents
-        window.acceptsMouseMovedEvents = true
+        ])
 
         let hasAllKeys = requestAccessibilityTrustIfNeeded() && installEventTap()
         captureMode = hasAllKeys ? .allKeys : .limited
         onCaptureModeChange(captureMode)
 
-        localMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: hasAllKeys ? [.mouseMoved] : [.keyDown, .keyUp, .flagsChanged, .mouseMoved]
-        ) { [weak self] event in
-            guard let self else { return event }
-            return self.handleLocalEvent(event)
+        if !hasAllKeys {
+            localMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.keyDown, .keyUp, .flagsChanged]
+            ) { [weak self] event in
+                guard let self else { return event }
+                return self.handleLocalEvent(event)
+            }
         }
     }
 
@@ -85,10 +78,6 @@ final class FullscreenKeyCaptureCoordinator {
         }
         savedPresentationOptions = nil
 
-        if let window, let savedAcceptsMouseMovedEvents {
-            window.acceptsMouseMovedEvents = savedAcceptsMouseMovedEvents
-        }
-        savedAcceptsMouseMovedEvents = nil
         window = nil
         escapeDetector.reset()
         captureMode = .off
@@ -99,11 +88,6 @@ final class FullscreenKeyCaptureCoordinator {
 
     private func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
         guard let window, NSApp.keyWindow === window else { return event }
-
-        if event.type == .mouseMoved {
-            handleMouseMoved(event, in: window)
-            return event
-        }
 
         guard isCapturing() else { return event }
 
@@ -118,16 +102,6 @@ final class FullscreenKeyCaptureCoordinator {
             onKeyboardReport(report)
         }
         return nil
-    }
-
-    private func handleMouseMoved(_ event: NSEvent, in window: NSWindow) {
-        let topY = window.frame.height
-        let distanceFromTop = topY - event.locationInWindow.y
-        if distanceFromTop <= Self.topEdgeRevealZone {
-            onTopEdgeHover()
-        } else if distanceFromTop >= Self.topEdgeHideZone {
-            onTopEdgeLeft()
-        }
     }
 
     private func requestAccessibilityTrustIfNeeded() -> Bool {
