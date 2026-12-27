@@ -40,17 +40,14 @@ final class FullscreenKeyCaptureCoordinator {
         guard localMonitor == nil, eventTap == nil else { return }
         self.window = window
 
-        // Add to the options rather than replace them: full screen's own include
-        // `.autoHideToolbar`, which slides the toolbar over the video with the menu bar.
-        let presentationOptions = NSApp.presentationOptions
-        savedPresentationOptions = presentationOptions
-        NSApp.presentationOptions = presentationOptions.union([
+        savedPresentationOptions = NSApp.presentationOptions
+        NSApp.presentationOptions = [
             .autoHideMenuBar,
             .autoHideDock,
             .disableProcessSwitching,
             .disableHideApplication,
             .disableForceQuit
-        ])
+        ]
 
         let hasAllKeys = requestAccessibilityTrustIfNeeded() && installEventTap()
         captureMode = hasAllKeys ? .allKeys : .limited
