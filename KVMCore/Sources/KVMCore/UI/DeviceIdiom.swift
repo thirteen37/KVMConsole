@@ -26,4 +26,19 @@ extension View {
         self
         #endif
     }
+
+    /// A sheet's own buttons. iOS draws an unstyled button as bare text; macOS already
+    /// draws a bordered one.
+    @ViewBuilder
+    func sheetButton(isDefault: Bool = false) -> some View {
+        #if os(iOS)
+        if isDefault {
+            buttonStyle(.borderedProminent)
+        } else {
+            buttonStyle(.bordered)
+        }
+        #else
+        self
+        #endif
+    }
 }

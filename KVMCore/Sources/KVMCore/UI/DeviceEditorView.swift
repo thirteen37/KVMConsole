@@ -209,10 +209,12 @@ public struct DeviceEditorView: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { onCancel() }
+                    .sheetButton()
                 Button("Save") {
                     onCommit(buildDevice(), password)
                 }
                 .keyboardShortcut(.defaultAction)
+                .sheetButton(isDefault: true)
                 .disabled(!isValid)
             }
         }
