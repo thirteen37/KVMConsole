@@ -72,6 +72,8 @@ struct ViewerView: View {
             }
         }
         .background(Color.black)
+        // The bar has no background of its own, so light mode's black title would vanish.
+        .preferredColorScheme(.dark)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if DeviceIdiom.isPhone {

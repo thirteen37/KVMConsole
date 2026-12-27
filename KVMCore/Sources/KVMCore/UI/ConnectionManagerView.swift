@@ -141,6 +141,8 @@ public struct ConnectionManagerView: View {
                     .tag(ConnectionListLayout.list)
             }
             .pickerStyle(.segmented)
+            // Else it fills an iPhone's landscape bar and cuts off the title.
+            .fixedSize()
             .help("Layout")
 
             Button {
