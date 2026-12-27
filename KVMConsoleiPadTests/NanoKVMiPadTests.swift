@@ -59,22 +59,83 @@ final class KVMConsoleiPadTests: XCTestCase {
         XCTAssertTrue(PointerScrollResolver.shouldEmitWheel(touchCount: 2))
     }
 
-    func test_modifierBarHiddenWhenPhysicalKeyboardConnected() {
-        XCTAssertFalse(
-            ModifierBarVisibility.shouldShow(userEnabled: true, physicalKeyboardConnected: true)
+    // MARK: Keyboard bar
+
+    func test_keyboardBarFollowsTheOnScreenKeyboard() {
+        XCTAssertEqual(
+            KeyboardBarMode.resolve(canSendKeys: true, keyboardShown: true, physicalKeyboardConnected: false),
+            .keys
+        )
+        XCTAssertEqual(
+            KeyboardBarMode.resolve(canSendKeys: true, keyboardShown: false, physicalKeyboardConnected: false),
+            .showButton
         )
     }
 
-    func test_modifierBarVisibleWhenEnabledAndNoPhysicalKeyboard() {
-        XCTAssertTrue(
-            ModifierBarVisibility.shouldShow(userEnabled: true, physicalKeyboardConnected: false)
-        )
+    func test_keyboardBarHiddenWithAPhysicalKeyboardOrNothingToTypeTo() {
+        for shown in [true, false] {
+            XCTAssertEqual(
+                KeyboardBarMode.resolve(canSendKeys: true, keyboardShown: shown, physicalKeyboardConnected: true),
+                .hidden
+            )
+            XCTAssertEqual(
+                KeyboardBarMode.resolve(canSendKeys: false, keyboardShown: shown, physicalKeyboardConnected: false),
+                .hidden
+            )
+        }
     }
 
-    func test_modifierBarHiddenWhenUserDisablesIt() {
-        XCTAssertFalse(
-            ModifierBarVisibility.shouldShow(userEnabled: false, physicalKeyboardConnected: false)
-        )
+    // MARK: Arrow pad
+
+    func test_arrowPadPicksTheDominantDirectionOutsideTheDeadZone() {
+        XCTAssertNil(ArrowDirection(translation: CGSize(width: 6, height: -6)))
+        XCTAssertEqual(ArrowDirection(translation: CGSize(width: 30, height: 10)), .right)
+        XCTAssertEqual(ArrowDirection(translation: CGSize(width: -30, height: 10)), .left)
+        XCTAssertEqual(ArrowDirection(translation: CGSize(width: 10, height: -30)), .up)
+        XCTAssertEqual(ArrowDirection(translation: CGSize(width: 10, height: 30)), .down)
+    }
+
+    @MainActor
+    func test_arrowPadFlickSendsOneArrow() {
+        let repeater = ArrowRepeater(sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+        var sent: [ArrowDirection] = []
+
+        repeater.begin { sent.append($0) }
+        repeater.move(to: CGSize(width: 4, height: 0))
+        repeater.move(to: CGSize(width: 40, height: 0))
+        repeater.move(to: CGSize(width: 60, height: 0))
+
+        XCTAssertTrue(repeater.end())
+        XCTAssertEqual(sent, [.right])
+    }
+
+    @MainActor
+    func test_arrowPadRepeatsWhileHeldAndStopsOnRelease() async {
+        let repeater = ArrowRepeater(sleep: { _ in try await Task.sleep(for: .milliseconds(1)) })
+        let repeated = expectation(description: "held arrow repeats")
+        var count = 0
+
+        repeater.begin { _ in
+            count += 1
+            if count == 3 { repeated.fulfill() }
+        }
+        repeater.move(to: CGSize(width: 0, height: 40))
+        await fulfillment(of: [repeated], timeout: 2)
+        repeater.end()
+
+        let countAtRelease = count
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(count, countAtRelease, "a released pad must not keep pressing keys on the host")
+    }
+
+    @MainActor
+    func test_arrowPadTapWithoutADirectionSendsNothing() {
+        let repeater = ArrowRepeater()
+
+        repeater.begin { _ in XCTFail("no direction was chosen") }
+        repeater.move(to: CGSize(width: 2, height: 2))
+
+        XCTAssertFalse(repeater.end())
     }
 
     // MARK: Tap button routing
@@ -208,12 +269,39 @@ final class KVMConsoleiPadTests: XCTestCase {
     @MainActor
     func test_hidingTheSoftwareKeyboardKeepsTheViewAbleToTakeKeys() {
         let view = KeyboardCaptureUIView()
-        XCTAssertNil(view.inputView, "the system keyboard is the default")
+        view.showsSoftwareKeyboard = true
+        XCTAssertNil(view.inputView, "nil asks for the system keyboard")
 
         view.showsSoftwareKeyboard = false
 
         XCTAssertNotNil(view.inputView)
         XCTAssertTrue(view.canBecomeFirstResponder)
+    }
+
+    /// An iPad's keyboard has its own dismiss key, which only resigns first responder.
+    @MainActor
+    func test_dismissingTheSoftwareKeyboardIsReported() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let view = KeyboardCaptureUIView()
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        var dismissals = 0
+        let dismissed = expectation(description: "dismissal reported")
+        view.onSoftwareKeyboardDismissed = {
+            dismissals += 1
+            dismissed.fulfill()
+        }
+        XCTAssertTrue(view.becomeFirstResponder())
+        XCTAssertTrue(view.resignFirstResponder())
+        view.showsSoftwareKeyboard = true
+        XCTAssertTrue(view.becomeFirstResponder())
+        XCTAssertTrue(view.resignFirstResponder())
+
+        await fulfillment(of: [dismissed], timeout: 2)
+        XCTAssertEqual(dismissals, 1, "only the resign with the keyboard up counts")
     }
 
     // MARK: Virtual keys

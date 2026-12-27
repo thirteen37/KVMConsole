@@ -37,10 +37,7 @@ struct ViewerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     @State private var modifierState = ModifierKeyState()
-    @State private var showModifierBar = true
-    @State private var keyboardFocusToken = 0
-    /// iPhone only: an iPad's keyboard comes up with capture and has its own dismiss key.
-    @State private var showsPhoneKeyboard = false
+    @State private var showsKeyboard = false
     @State private var pendingVirtualKey: VirtualKeyTap?
     // True only while a stream was paused because THIS window went to the background,
     // so we auto-resume on return without reviving a manually-disconnected session.
@@ -63,13 +60,9 @@ struct ViewerView: View {
                 errorOverlay
             }
 
-            if modifierBarVisible, model.passwordPrompt == nil, !showsErrorOverlay {
-                ModifierKeyBar(state: $modifierState, showsArrowKeys: DeviceIdiom.isPhone) { usage, modifier in
-                    sendVirtualKey(usage: usage, modifier: modifier)
-                }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-            }
+            keyboardBar
+                .padding(Self.keyboardBarInset)
+                .animation(.easeInOut(duration: 0.2), value: keyboardBarMode)
         }
         .background(Color.black)
         // The bar has no background of its own, so light mode's black title would vanish.
@@ -84,6 +77,10 @@ struct ViewerView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             handleScenePhase(newPhase)
+        }
+        .onChange(of: keyboardBarMode) { _, mode in
+            // A modifier still locked would go on applying with no key left to show or unlock it.
+            if mode != .keys { modifierState = ModifierKeyState() }
         }
         .onDisappear {
             model.disconnect()
@@ -108,6 +105,40 @@ struct ViewerView: View {
         }
     }
 
+    private static let keyboardBarInset: CGFloat = 8
+
+    private var canSendKeys: Bool {
+        model.isStreaming && model.isKeyboardCaptureEnabled
+    }
+
+    private var keyboardBarMode: KeyboardBarMode {
+        KeyboardBarMode.resolve(
+            canSendKeys: canSendKeys,
+            keyboardShown: showsKeyboard,
+            physicalKeyboardConnected: keyboardObserver.isConnected
+        )
+    }
+
+    private var keyboardBar: some View {
+        ZStack(alignment: .bottomTrailing) {
+            switch keyboardBarMode {
+            case .hidden:
+                EmptyView()
+            case .showButton:
+                ShowKeyboardButton { showsKeyboard = true }
+                    .transition(.opacity)
+            case .keys:
+                ModifierKeyBar(state: $modifierState) { usage, modifier in
+                    sendVirtualKey(usage: usage, modifier: modifier)
+                } onHideKeyboard: {
+                    showsKeyboard = false
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
     private var videoArea: some View {
         ZStack {
             Color.black
@@ -120,10 +151,10 @@ struct ViewerView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                // On an iPhone, the size without the keyboard: High Performance's display
-                // follows this, and each change stops its stream for a moment.
+                // The size without the keyboard: High Performance's display follows this, and
+                // each change stops its stream for a moment.
                 Color.clear
-                    .ignoresSafeArea(DeviceIdiom.isPhone ? .keyboard : [])
+                    .ignoresSafeArea(.keyboard)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                         model.setWindowSize(size, scale: displayScale)
                     }
@@ -145,15 +176,14 @@ struct ViewerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             KeyboardCaptureView(
-                isEnabled: model.isStreaming && model.isKeyboardCaptureEnabled,
-                keyboardFocusToken: keyboardFocusToken,
-                showsSoftwareKeyboard: !DeviceIdiom.isPhone
-                    || (showsPhoneKeyboard && model.isStreaming && model.isKeyboardCaptureEnabled),
+                isEnabled: canSendKeys,
+                showsSoftwareKeyboard: showsKeyboard && canSendKeys,
                 extraModifierByte: modifierState.activeModifierByte,
                 pendingVirtualKey: pendingVirtualKey,
                 onKeyboardReport: { report in model.sendKeyboardReport(report) },
                 onKeyboardRelease: { report in model.sendInputRelease(keyboard: report) },
-                onMomentaryModifiersConsumed: { modifierState.consumeMomentary() }
+                onMomentaryModifiersConsumed: { modifierState.consumeMomentary() },
+                onSoftwareKeyboardDismissed: { showsKeyboard = false }
             )
             .frame(width: 1, height: 1)
             .accessibilityHidden(true)
@@ -171,16 +201,15 @@ struct ViewerView: View {
                 MinimapVideoRenderView(renderCoordinator: model.renderCoordinator)
             }
                 .padding(12)
+                .padding(.bottom, minimapBottomClearance)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: DeviceIdiom.isPhone ? .topTrailing : .bottomTrailing)
                 .allowsHitTesting(false)
         }
     }
 
-    private var modifierBarVisible: Bool {
-        ModifierBarVisibility.shouldShow(
-            userEnabled: showModifierBar,
-            physicalKeyboardConnected: keyboardObserver.isConnected
-        )
+    /// Keeps an iPad's minimap above the bar in the same corner; an iPhone's is at the top.
+    private var minimapBottomClearance: CGFloat {
+        DeviceIdiom.isPhone || keyboardBarMode == .hidden ? 0 : ModifierKeyBar.height + Self.keyboardBarInset
     }
 
     private var showsLocalCursor: Bool {
@@ -239,24 +268,6 @@ struct ViewerView: View {
                       ? "The Mac's sound is muted in this window — tap to play it"
                       : "Playing the Mac's sound (High Performance) — tap to mute")
             }
-
-            Toggle(isOn: $showModifierBar) {
-                Label("Modifiers", systemImage: "command")
-            }
-            .toggleStyle(.button)
-            .labelStyle(.iconOnly)
-            .disabled(keyboardObserver.isConnected)
-            .help(keyboardObserver.isConnected
-                  ? "Hardware keyboard connected — modifier-key bar hidden"
-                  : (showModifierBar ? "Hide modifier-key bar" : "Show modifier-key bar"))
-
-            Button {
-                keyboardFocusToken += 1
-            } label: {
-                Label("Show Keyboard", systemImage: "keyboard.chevron.compact.down")
-            }
-            .labelStyle(.iconOnly)
-            .help("Show on-screen keyboard")
         }
 
         #if compiler(>=6.2)
@@ -321,7 +332,7 @@ struct ViewerView: View {
         }
     }
 
-    /// An iPhone's bar has room for the title, the keyboard button and one menu.
+    /// An iPhone's bar has room for the title and one menu.
     @ToolbarContentBuilder
     private var phoneToolbarContent: some ToolbarContent {
         ToolbarItem(placement: .principal) {
@@ -335,17 +346,7 @@ struct ViewerView: View {
             .lineLimit(1)
         }
 
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button {
-                showsPhoneKeyboard.toggle()
-            } label: {
-                Label(
-                    showsPhoneKeyboard ? "Hide Keyboard" : "Show Keyboard",
-                    systemImage: showsPhoneKeyboard ? "keyboard.chevron.compact.down" : "keyboard"
-                )
-            }
-            .disabled(!model.isStreaming || !model.isKeyboardCaptureEnabled)
-
+        ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 phoneMenuContent
             } label: {
@@ -379,10 +380,6 @@ struct ViewerView: View {
                     Label("Sound", systemImage: "speaker.wave.2")
                 }
             }
-            Toggle(isOn: $showModifierBar) {
-                Label("Modifier Keys", systemImage: "command")
-            }
-            .disabled(keyboardObserver.isConnected)
         }
 
         if model.supportsPowerControl {

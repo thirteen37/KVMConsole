@@ -70,7 +70,7 @@ Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Re
 
 `KVMConsoleiPad/` — iPadOS and iOS app target. Layout differences on iPhone branch on `DeviceIdiom.isPhone` (KVMCore).
 - `App/KVMConsoleiPadApp.swift` — two scenes mirroring macOS: a `WindowGroup` Connections list plus a value-parameterized `WindowGroup("Viewer", for: Device.ID.self)`; connecting opens a separate viewer window so devices run side-by-side under Stage Manager (`UIApplicationSupportsMultipleScenes`). An iPhone has one window, so there the viewer is a full-screen cover over the list (not a push: swipe-back would take drags meant for the remote screen)
-- `UI/` — `ViewerView`, `ViewerHostView`, `ModifierKeyBar` (Ctrl/Alt/Cmd/Shift/Win on-screen bar, tap = momentary, long-press = lock)
+- `UI/` — `ViewerView`, `ViewerHostView`, `ModifierKeyBar` (key bar above the on-screen keyboard; tap a modifier = momentary, long-press = lock; collapses to `ShowKeyboardButton` while the keyboard is hidden, see `KeyboardBarMode`), `ArrowPad`
 - `Input/` — `KeyboardCaptureView` (`UIPress`/`UIKey`), `PointerCaptureView` (`UIHover`/`UIPan`/`UITap`)
 - `Video/VideoRenderView.swift` — `UIViewRepresentable` wrapper over `SampleBufferDisplay`
 - `Resources/` — `Info.plist`, `KVMConsole.entitlements`

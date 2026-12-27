@@ -43,11 +43,21 @@ final class PhysicalKeyboardObserver: ObservableObject {
     }
 }
 
-/// Resolves whether the modifier-key bar should be visible. Kept as a pure
-/// function so the precedence rule (hardware keyboard wins over the user toggle)
-/// is unit-testable without a live `GCKeyboard`.
-enum ModifierBarVisibility {
-    static func shouldShow(userEnabled: Bool, physicalKeyboardConnected: Bool) -> Bool {
-        userEnabled && !physicalKeyboardConnected
+/// What sits at the bottom of the viewer. A pure function so the rules are unit-testable
+/// without a live `GCKeyboard`.
+enum KeyboardBarMode: Equatable {
+    case hidden
+    /// The keyboard is hidden: only the button that shows it.
+    case showButton
+    /// The keyboard is up: the full key bar above it.
+    case keys
+
+    static func resolve(
+        canSendKeys: Bool,
+        keyboardShown: Bool,
+        physicalKeyboardConnected: Bool
+    ) -> KeyboardBarMode {
+        guard canSendKeys, !physicalKeyboardConnected else { return .hidden }
+        return keyboardShown ? .keys : .showButton
     }
 }
