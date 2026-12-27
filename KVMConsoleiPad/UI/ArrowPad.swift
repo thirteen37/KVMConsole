@@ -119,7 +119,7 @@ struct ArrowPad: View {
                 .animation(.snappy(duration: 0.12), value: knobOffset)
         }
         .frame(width: Self.diameter, height: Self.diameter)
-        .frame(width: 44, height: ModifierKeyBar.height)
+        .frame(width: ModifierKeyBar.keyWidth, height: ModifierKeyBar.height)
         .contentShape(.rect)
         .gesture(
             DragGesture(minimumDistance: 0)

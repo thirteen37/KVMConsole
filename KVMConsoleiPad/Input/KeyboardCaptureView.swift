@@ -68,7 +68,10 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
     /// input view in the on-screen keyboard's place.
     var showsSoftwareKeyboard = false {
         didSet {
-            if showsSoftwareKeyboard != oldValue { reloadInputViews() }
+            guard showsSoftwareKeyboard != oldValue else { return }
+            // Deferred: this is set from `updateUIView`, and the keyboard's animation
+            // re-enters SwiftUI's update, which then never finishes.
+            DispatchQueue.main.async { [weak self] in self?.reloadInputViews() }
         }
     }
     var extraModifierByte: UInt8 = 0
@@ -99,6 +102,12 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
         // An iPad would otherwise add its own row of undo and paste buttons, which do nothing here.
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardDidHide),
+            name: UIResponder.keyboardDidHideNotification,
+            object: nil
+        )
     }
 
     required init?(coder: NSCoder) {
@@ -110,6 +119,18 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
         if window != nil, isCaptureEnabled {
             becomeFirstResponder()
         }
+    }
+
+    /// The keyboard can also leave while this view stays first responder.
+    @objc private func keyboardDidHide(_ notification: Notification) {
+        guard
+            showsSoftwareKeyboard, isFirstResponder,
+            let screen = window?.screen,
+            let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+            // An iPad also sends this when its keyboard is undocked but still on screen.
+            endFrame.minY >= screen.bounds.maxY
+        else { return }
+        onSoftwareKeyboardDismissed?()
     }
 
     override func resignFirstResponder() -> Bool {

@@ -36,6 +36,7 @@ struct ModifierKeyState: Equatable {
 /// With the keyboard hidden, `ShowKeyboardButton` takes its place.
 struct ModifierKeyBar: View {
     static let height: CGFloat = 48
+    static let keyWidth: CGFloat = 40
 
     @Binding var state: ModifierKeyState
     /// Sends one key press: its HID usage and the modifiers held with it.
@@ -109,7 +110,7 @@ private struct KeySymbol: View {
     var body: some View {
         Image(systemName: name)
             .font(.system(size: 20))
-            .frame(width: 44, height: ModifierKeyBar.height)
+            .frame(width: ModifierKeyBar.keyWidth, height: ModifierKeyBar.height)
             .contentShape(.rect)
     }
 }
@@ -189,7 +190,7 @@ private struct ModifierButton: View {
             KeySymbol(name: symbol)
                 .background {
                     if isActive {
-                        Circle().fill(Color.accentColor).padding(2)
+                        Circle().fill(Color.accentColor)
                     }
                 }
                 .overlay(alignment: .topTrailing) {
