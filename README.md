@@ -37,7 +37,7 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 ## Requirements
 
 - macOS 15 (Sequoia) or later for the Mac app
-- iPadOS 26 or iOS 26 or later for the iPad and iPhone app
+- iPadOS 26 or iOS 26, or later, for the iPad and iPhone app
 - A supported KVM device or RFB/VNC host reachable over the network
 
 ## Install
@@ -79,6 +79,14 @@ To produce a locally signed build (no notarization):
 ```sh
 NOTARIZE=0 Scripts/build-developer-id.sh
 ```
+
+To build the iPad and iPhone app and upload it to TestFlight (one build covers both):
+
+```sh
+Scripts/build-testflight.sh
+```
+
+Run it in Terminal on a Mac where Xcode is signed in to an Apple account on the app's team (Xcode → Settings → Apple Accounts). It can use an App Store Connect API key instead; see [`DeveloperRelease.md`](DeveloperRelease.md).
 
 The app is built only on Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security, CryptoKit, Network), with no external Swift packages. RFB/VNC support is implemented in Swift: Apple Diffie-Hellman and standard VNC authentication, Apple's encrypted record layer, Apple Adaptive/ZRLE/Raw/CopyRect decoding, and High Performance's HEVC video and sound over SRTP/UDP, decoded with VideoToolbox and AVFoundation.
 
