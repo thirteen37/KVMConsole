@@ -128,7 +128,9 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
             let screen = window?.screen,
             let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
             // An iPad also sends this when its keyboard is undocked but still on screen.
-            endFrame.minY >= screen.bounds.maxY
+            endFrame.minY >= screen.bounds.maxY,
+            // The empty input view leaving sends this too, with no height.
+            endFrame.height > 0
         else { return }
         onSoftwareKeyboardDismissed?()
     }
