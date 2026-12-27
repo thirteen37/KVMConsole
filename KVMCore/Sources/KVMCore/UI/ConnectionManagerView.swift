@@ -28,7 +28,7 @@ public struct ConnectionManagerView: View {
             .task(id: devicesStore.devices) {
                 firmware.checkInBackground(devicesStore.devices)
             }
-            .frame(minWidth: 520, minHeight: 360)
+            .frame(minWidth: DeviceIdiom.isPhone ? nil : 520, minHeight: DeviceIdiom.isPhone ? nil : 360)
             .navigationTitle("All Connections")
             .toolbar { toolbarContent }
             .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search")
@@ -278,16 +278,23 @@ private struct DeviceRow: View {
                 Text(device.host)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if DeviceIdiom.isPhone, !lastConnectedText.isEmpty {
+                    Text(lastConnectedText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer(minLength: 12)
 
             FirmwareStatusBadge(model: firmware, device: device)
 
-            Text(lastConnectedText)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if !DeviceIdiom.isPhone {
+                Text(lastConnectedText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
 
             Button(action: onEdit) {
                 Image(systemName: "info.circle")

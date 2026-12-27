@@ -5,10 +5,16 @@ public struct MinimapView<Background: View>: View {
     public static var minSize: CGFloat { 80 }
 
     @ObservedObject private var zoom: ViewerZoomState
+    private let maxSize: CGFloat
     private let background: Background
 
-    public init(zoom: ViewerZoomState, @ViewBuilder background: () -> Background) {
+    public init(
+        zoom: ViewerZoomState,
+        maxSize: CGFloat = Self.maxSize,
+        @ViewBuilder background: () -> Background
+    ) {
         self.zoom = zoom
+        self.maxSize = maxSize
         self.background = background()
     }
 
@@ -40,11 +46,11 @@ public struct MinimapView<Background: View>: View {
         let width: CGFloat
         let height: CGFloat
         if aspect >= 1 {
-            width = Self.maxSize
-            height = max(Self.minSize * 0.6, Self.maxSize / aspect)
+            width = maxSize
+            height = max(Self.minSize * 0.6, maxSize / aspect)
         } else {
-            height = Self.maxSize
-            width = max(Self.minSize * 0.6, Self.maxSize * aspect)
+            height = maxSize
+            width = max(Self.minSize * 0.6, maxSize * aspect)
         }
         return CGSize(width: width, height: height)
     }

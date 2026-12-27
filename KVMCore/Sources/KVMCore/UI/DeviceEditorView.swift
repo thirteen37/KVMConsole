@@ -71,6 +71,14 @@ public struct DeviceEditorView: View {
     }
 
     public var body: some View {
+        if DeviceIdiom.isPhone {
+            ScrollView { form }
+        } else {
+            form.frame(width: 460)
+        }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
 
@@ -108,6 +116,7 @@ public struct DeviceEditorView: View {
                         Text("Host")
                         TextField(hostPlaceholder, text: $host)
                             .textFieldStyle(.roundedBorder)
+                            .verbatimTextEntry()
                     }
                 }
                 if showsScheme {
@@ -135,6 +144,7 @@ public struct DeviceEditorView: View {
                         Text(usernameLabel)
                         TextField(usernamePlaceholder, text: $username)
                             .textFieldStyle(.roundedBorder)
+                            .verbatimTextEntry()
                     }
                 }
                 if showsTLS {
@@ -155,6 +165,7 @@ public struct DeviceEditorView: View {
                                 }
                             }
                             .textFieldStyle(.roundedBorder)
+                            .verbatimTextEntry()
 
                             Button {
                                 showPassword.toggle()
@@ -206,7 +217,6 @@ public struct DeviceEditorView: View {
             }
         }
         .padding(20)
-        .frame(width: 460)
         #if os(macOS)
         .onAppear { refreshUSBDevices() }
         #endif

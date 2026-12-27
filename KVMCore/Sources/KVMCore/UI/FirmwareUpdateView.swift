@@ -15,7 +15,7 @@ struct FirmwareUpdateView: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 380, alignment: .leading)
+        .frame(minWidth: DeviceIdiom.isPhone ? nil : 380, alignment: .leading)
     }
 
     @ViewBuilder private var content: some View {
