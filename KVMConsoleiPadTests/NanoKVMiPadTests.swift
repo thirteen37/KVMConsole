@@ -201,6 +201,21 @@ final class KVMConsoleiPadTests: XCTestCase {
         XCTAssertEqual(sleeper.durations.count, 2, "each tap gets its own hold")
     }
 
+    // MARK: On-screen keyboard
+
+    /// Hiding the keyboard must swap in an empty input view rather than give up first
+    /// responder, or hardware keys would stop reaching the host.
+    @MainActor
+    func test_hidingTheSoftwareKeyboardKeepsTheViewAbleToTakeKeys() {
+        let view = KeyboardCaptureUIView()
+        XCTAssertNil(view.inputView, "the system keyboard is the default")
+
+        view.showsSoftwareKeyboard = false
+
+        XCTAssertNotNil(view.inputView)
+        XCTAssertTrue(view.canBecomeFirstResponder)
+    }
+
     // MARK: Virtual keys
 
     @MainActor

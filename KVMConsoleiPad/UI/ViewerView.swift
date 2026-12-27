@@ -39,6 +39,8 @@ struct ViewerView: View {
     @State private var modifierState = ModifierKeyState()
     @State private var showModifierBar = true
     @State private var keyboardFocusToken = 0
+    /// iPhone only: an iPad's keyboard comes up with capture and has its own dismiss key.
+    @State private var showsPhoneKeyboard = false
     @State private var pendingVirtualKey: VirtualKeyTap?
     // True only while a stream was paused because THIS window went to the background,
     // so we auto-resume on return without reviving a manually-disconnected session.
@@ -62,7 +64,7 @@ struct ViewerView: View {
             }
 
             if modifierBarVisible, model.passwordPrompt == nil, !showsErrorOverlay {
-                ModifierKeyBar(state: $modifierState) { usage, modifier in
+                ModifierKeyBar(state: $modifierState, showsArrowKeys: DeviceIdiom.isPhone) { usage, modifier in
                     sendVirtualKey(usage: usage, modifier: modifier)
                 }
                     .padding(.horizontal, 12)
@@ -70,8 +72,16 @@ struct ViewerView: View {
             }
         }
         .background(Color.black)
+        // The bar has no background of its own, so light mode's black title would vanish.
+        .preferredColorScheme(.dark)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { toolbarContent }
+        .toolbar {
+            if DeviceIdiom.isPhone {
+                phoneToolbarContent
+            } else {
+                toolbarContent
+            }
+        }
         .onChange(of: scenePhase) { _, newPhase in
             handleScenePhase(newPhase)
         }
@@ -109,8 +119,14 @@ struct ViewerView: View {
                 videoSize: model.videoSize
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                model.setWindowSize(size, scale: displayScale)
+            .background {
+                // On an iPhone, the size without the keyboard: High Performance's display
+                // follows this, and each change stops its stream for a moment.
+                Color.clear
+                    .ignoresSafeArea(DeviceIdiom.isPhone ? .keyboard : [])
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                        model.setWindowSize(size, scale: displayScale)
+                    }
             }
 
             if model.isReconnecting {
@@ -131,6 +147,8 @@ struct ViewerView: View {
             KeyboardCaptureView(
                 isEnabled: model.isStreaming && model.isKeyboardCaptureEnabled,
                 keyboardFocusToken: keyboardFocusToken,
+                showsSoftwareKeyboard: !DeviceIdiom.isPhone
+                    || (showsPhoneKeyboard && model.isStreaming && model.isKeyboardCaptureEnabled),
                 extraModifierByte: modifierState.activeModifierByte,
                 pendingVirtualKey: pendingVirtualKey,
                 onKeyboardReport: { report in model.sendKeyboardReport(report) },
@@ -149,11 +167,11 @@ struct ViewerView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
 
-            MinimapView(zoom: model.zoom) {
+            MinimapView(zoom: model.zoom, maxSize: DeviceIdiom.isPhone ? 120 : 200) {
                 MinimapVideoRenderView(renderCoordinator: model.renderCoordinator)
             }
                 .padding(12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: DeviceIdiom.isPhone ? .topTrailing : .bottomTrailing)
                 .allowsHitTesting(false)
         }
     }
@@ -274,12 +292,7 @@ struct ViewerView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             if model.supportsPowerControl {
                 Menu {
-                    Button("On") { model.powerOn() }
-                    Button("Off") { model.powerOff() }
-                    Button("Force Off") { model.forceOff() }
-                    Divider()
-                    Button("Reset") { model.resetPower() }
-                    Button("Long Press Power") { model.longPressPower() }
+                    powerButtons
                 } label: {
                     Label("Power", systemImage: "power")
                 }
@@ -308,6 +321,103 @@ struct ViewerView: View {
         }
     }
 
+    /// An iPhone's bar has room for the title, the keyboard button and one menu.
+    @ToolbarContentBuilder
+    private var phoneToolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 0) {
+                Text(model.device.name)
+                    .font(.headline)
+                Text(model.streamStats?.summary ?? model.state.displayText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+        }
+
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button {
+                showsPhoneKeyboard.toggle()
+            } label: {
+                Label(
+                    showsPhoneKeyboard ? "Hide Keyboard" : "Show Keyboard",
+                    systemImage: showsPhoneKeyboard ? "keyboard.chevron.compact.down" : "keyboard"
+                )
+            }
+            .disabled(!model.isStreaming || !model.isKeyboardCaptureEnabled)
+
+            Menu {
+                phoneMenuContent
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var phoneMenuContent: some View {
+        if model.supportsHostStatus, model.state == .streaming {
+            let host = HostStatusIndicators(status: model.hostStatus, isActive: true)
+            Section {
+                Text(host.powerTooltip)
+                Text(host.hdmiTooltip)
+            }
+        }
+
+        Section {
+            Toggle(isOn: $model.isKeyboardCaptureEnabled) {
+                Label("Send Keyboard", systemImage: "keyboard")
+            }
+            Toggle(isOn: $model.isMouseCaptureEnabled) {
+                Label("Send Mouse", systemImage: "cursorarrow")
+            }
+            Toggle(isOn: $model.isScrollInverted) {
+                Label("Invert Scroll", systemImage: "arrow.up.arrow.down")
+            }
+            if model.carriesSound {
+                Toggle(isOn: Binding(get: { !model.isSoundMuted }, set: { model.isSoundMuted = !$0 })) {
+                    Label("Sound", systemImage: "speaker.wave.2")
+                }
+            }
+            Toggle(isOn: $showModifierBar) {
+                Label("Modifier Keys", systemImage: "command")
+            }
+            .disabled(keyboardObserver.isConnected)
+        }
+
+        if model.supportsPowerControl {
+            Menu {
+                powerButtons
+            } label: {
+                Label("Power", systemImage: "power")
+            }
+            .disabled(model.powerControl == nil)
+        }
+
+        Button {
+            if model.isStreaming {
+                model.disconnect()
+            } else {
+                model.reconnect()
+            }
+        } label: {
+            Label(
+                model.isStreaming ? "Disconnect" : "Reconnect",
+                systemImage: model.isStreaming ? "xmark.circle" : "arrow.clockwise"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var powerButtons: some View {
+        Button("On") { model.powerOn() }
+        Button("Off") { model.powerOff() }
+        Button("Force Off") { model.forceOff() }
+        Divider()
+        Button("Reset") { model.resetPower() }
+        Button("Long Press Power") { model.longPressPower() }
+    }
+
     private var passwordPromptOverlay: some View {
         VStack(spacing: 12) {
             Text("Enter password for \(model.device.username)@\(model.device.host)")
@@ -333,6 +443,7 @@ struct ViewerView: View {
         .padding(20)
         .frame(maxWidth: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
     }
 
     private var showsErrorOverlay: Bool {
@@ -363,6 +474,7 @@ struct ViewerView: View {
         .padding(24)
         .frame(maxWidth: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

@@ -49,7 +49,7 @@ public struct HostStatusIndicators: View {
         }
     }
 
-    private var powerTooltip: String {
+    public var powerTooltip: String {
         switch status?.atxPower {
         case .on: return "Host power: On"
         case .off: return "Host power: Off"
@@ -74,7 +74,7 @@ public struct HostStatusIndicators: View {
         }
     }
 
-    private var hdmiTooltip: String {
+    public var hdmiTooltip: String {
         switch status?.hdmiSignal {
         case .some(true): return "HDMI: Signal detected"
         case .some(false): return "HDMI: No signal"

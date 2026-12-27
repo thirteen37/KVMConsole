@@ -1,12 +1,12 @@
 # Developer Release Guide
 
-This repo ships two apps from one xcodegen project: the **macOS** app (Developer ID + notarization, distributed via the GitHub Release page) and the **iPadOS** app (App Store Connect upload to **TestFlight**, made locally: CI no longer builds it, since GitHub's macOS runners were too scarce for a second release job). The macOS app is Developer ID, *not* Mac App Store — it never touches App Store Connect. "In sync" means matching version/build numbers and a shared release trigger, not a shared App Store record.
+This repo ships two apps from one xcodegen project: the **macOS** app (Developer ID + notarization, distributed via the GitHub Release page) and the universal **iPadOS and iOS** app (one build for iPad and iPhone; App Store Connect upload to **TestFlight**, made locally: CI no longer builds it, since GitHub's macOS runners were too scarce for a second release job). The macOS app is Developer ID, *not* Mac App Store — it never touches App Store Connect. "In sync" means matching version/build numbers and a shared release trigger, not a shared App Store record.
 
 GitHub Actions workflows:
 
 - `Test`: runs unit tests on pull requests, pushes to `main`, and manual dispatch. It does not require signing secrets.
 - `Build Developer ID App`: manually creates a Developer ID signed `.dmg` without notarization. Use this for release candidate validation.
-- `Release Notarized App` (`release.yml`): runs when a GitHub Release is published, or when manually dispatched for an existing release tag. It has two jobs: `version` resolves the tag and computes a build number; `macos` builds, notarizes, and staples a `.dmg` (drag-to-Applications disk image — both the app *and* the disk image are stapled) and uploads it to the GitHub Release page. The iPad app goes to TestFlight from a local `Scripts/build-testflight.sh` run (see Local TestFlight upload).
+- `Release Notarized App` (`release.yml`): runs when a GitHub Release is published, or when manually dispatched for an existing release tag. It has two jobs: `version` resolves the tag and computes a build number; `macos` builds, notarizes, and staples a `.dmg` (drag-to-Applications disk image — both the app *and* the disk image are stapled) and uploads it to the GitHub Release page. The iPad and iPhone app goes to TestFlight from a local `Scripts/build-testflight.sh` run (see Local TestFlight upload).
 
 ## Versioning
 
@@ -93,20 +93,28 @@ Scripts/build-developer-id.sh
 
 ## iOS TestFlight
 
-The iPad app is uploaded to TestFlight via App Store Connect using an **App Store Connect API key** and **cloud signing** (`-allowProvisioningUpdates`). There is no manually managed distribution certificate or provisioning profile — xcodebuild creates and downloads the Apple Distribution cert and App Store provisioning profile on demand from the API key. The archive is built unsigned; only the export step signs, with the cloud-managed distribution certificate. (Signing the archive made Xcode create a new Apple Development certificate on every fresh runner, until the account hit Apple's certificate limit.)
+The iPad and iPhone app is one universal build, scheme `KVMConsoleiPad`, so one upload covers both. It goes to TestFlight with Xcode's own Apple account or an **App Store Connect API key**, and automatic signing (`-allowProvisioningUpdates`). There is no manually managed distribution certificate or provisioning profile — xcodebuild creates and downloads the Apple Distribution cert and App Store provisioning profile on demand. The archive is built unsigned; only the export step signs, with a distribution certificate. (Signing the archive made Xcode create a new Apple Development certificate on every fresh runner, until the account hit Apple's certificate limit.)
 
 ### One-time Apple setup
 
 1. **Apple Developer portal → Identifiers**: ensure Bundle ID `io.lyx.KVMConsole` exists as an **iOS** App ID. No special capabilities are needed (local-network access is Info.plist-driven only).
 2. **App Store Connect → Apps → New App**: platform **iOS**, bundle ID `io.lyx.KVMConsole`, name **"KVM Console"** (must be globally unique on the App Store — pick an alternate display name if taken), primary language, and an SKU.
-3. **App Store Connect → Users and Access → Integrations → App Store Connect API**: create a key with role **Admin**. Admin is required — cloud-managed distribution signing (`-allowProvisioningUpdates`) needs access to cloud distribution certificates, which an App Manager key cannot create (it fails with "Cloud signing permission error"). Download the `.p8` (downloadable once only), and note the **Key ID** and the **Issuer ID**.
+3. Only to upload with an API key: **App Store Connect → Users and Access → Integrations → App Store Connect API**: create a key with role **Admin**. Admin is required — cloud-managed distribution signing (`-allowProvisioningUpdates`) needs access to cloud distribution certificates, which an App Manager key cannot create (it fails with "Cloud signing permission error"). Download the `.p8` (downloadable once only), and note the **Key ID** and the **Issuer ID**.
 4. **App Store Connect → Agreements**: accept the (free-app) Paid/Free Apps agreement, or uploads are blocked.
 5. Add the three `APP_STORE_CONNECT_API_*` GitHub secrets (see GitHub Secrets above).
 6. After the first successful upload + processing, in the app's **TestFlight** tab: confirm export compliance (auto-satisfied by `ITSAppUsesNonExemptEncryption=false` in the iPad Info.plist), fill in **Beta App Information**, and add **internal testers** (an external group additionally needs Beta App Review).
 
 ### Local TestFlight upload
 
-Upload with a personal API key (`.p8` downloaded from App Store Connect):
+Sign in to an Apple account on team `9URLHJ84PY` under Xcode → Settings → Apple Accounts, then run in Terminal on that Mac:
+
+```sh
+Scripts/build-testflight.sh
+```
+
+The first time, macOS may ask whether `codesign` can use the signing key: enter the Mac's password and choose **Always Allow**.
+
+To use an API key instead (`.p8` downloaded from App Store Connect):
 
 ```sh
 ASC_KEY_ID=XXXXXXXXXX \
@@ -114,6 +122,8 @@ ASC_ISSUER_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx \
 ASC_KEY_PATH=/path/to/AuthKey_XXXXXXXXXX.p8 \
 Scripts/build-testflight.sh
 ```
+
+If signing or the upload fails, the archive stays at `build/testflight/KVMConsole.xcarchive`: open it to upload from Xcode's Organizer.
 
 `BUILD_NUMBER` defaults to `date -u +%Y%m%d.%H%M%S`; to match a release's macOS build, pass the build number its `version` job logged. The build appears in the app's TestFlight tab once App Store Connect finishes processing.
 
@@ -123,9 +133,9 @@ Scripts/build-testflight.sh
 2. Create and publish a GitHub Release for the desired tag.
 3. The `version` job resolves the tag and computes one shared build number (`YYYYMMDD.HHMMSS`).
 4. The `macos` job checks out the tag, imports the Developer ID certificate from GitHub Secrets, stores notarization credentials, runs `Scripts/build-developer-id.sh` (notarization enabled, carrying the shared build number), and uploads `KVMConsole-<tag>.dmg` to the release page.
-5. For the iPad app, check out the tag locally and run `Scripts/build-testflight.sh` (see Local TestFlight upload).
+5. For the iPad and iPhone app, check out the tag locally and run `Scripts/build-testflight.sh` (see Local TestFlight upload).
 
-The release page asset is the final user-downloadable macOS `.dmg`; the iPad build lands in TestFlight from the local upload.
+The release page asset is the final user-downloadable macOS `.dmg`; the iPad and iPhone build lands in TestFlight from the local upload.
 
 Tags are the bare marketing version, with no `v` (e.g. `2.0.0`), and must match `MARKETING_VERSION` in `project.yml` at the tagged commit: bump it in the release commit.
 

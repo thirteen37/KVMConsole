@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# Builds the iPad and iPhone app and uploads it to TestFlight.
+#
+# Signs in with the Apple account in Xcode > Settings > Apple Accounts, or with an App
+# Store Connect API key if ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH are all set. Using
+# Xcode's account, run it in Terminal on the Mac itself: macOS may ask to use the signing key.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +24,7 @@ EXPORT_PATH="${EXPORT_PATH:-$BUILD_ROOT/export}"
 # 2^32-1 per-component limit). CI injects this; defaults to "now" for local runs.
 BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d.%H%M%S)}"
 
-# App Store Connect API key (cloud signing + upload).
+# Optional App Store Connect API key (cloud signing + upload).
 ASC_KEY_ID="${ASC_KEY_ID:-}"
 ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
 ASC_KEY_PATH="${ASC_KEY_PATH:-}"
@@ -31,14 +36,6 @@ require_command() {
   fi
 }
 
-require_env() {
-  local name="$1"
-  if [[ -z "${!name}" ]]; then
-    echo "error: missing required environment variable: $name" >&2
-    exit 1
-  fi
-}
-
 log() {
   printf '\n==> %s\n' "$1"
 }
@@ -46,13 +43,21 @@ log() {
 require_command xcodegen
 require_command xcodebuild
 
-require_env ASC_KEY_ID
-require_env ASC_ISSUER_ID
-require_env ASC_KEY_PATH
-
-if [[ ! -f "$ASC_KEY_PATH" ]]; then
-  echo "error: App Store Connect API key not found: $ASC_KEY_PATH" >&2
-  exit 1
+AUTH_ARGS=()
+if [[ -n "$ASC_KEY_ID$ASC_ISSUER_ID$ASC_KEY_PATH" ]]; then
+  if [[ -z "$ASC_KEY_ID" || -z "$ASC_ISSUER_ID" || -z "$ASC_KEY_PATH" ]]; then
+    echo "error: set all of ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH, or none to use Xcode's account" >&2
+    exit 1
+  fi
+  if [[ ! -f "$ASC_KEY_PATH" ]]; then
+    echo "error: App Store Connect API key not found: $ASC_KEY_PATH" >&2
+    exit 1
+  fi
+  AUTH_ARGS=(
+    -authenticationKeyPath "$ASC_KEY_PATH"
+    -authenticationKeyID "$ASC_KEY_ID"
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+  )
 fi
 
 if [[ ! -f "$EXPORT_OPTIONS" ]]; then
@@ -83,14 +88,23 @@ xcodebuild archive \
   CODE_SIGNING_ALLOWED=NO \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
-log "Exporting and uploading to App Store Connect (TestFlight)"
+# An unsigned archive records no team, and Xcode's Organizer refuses it without one.
+ARCHIVE_PLIST="$ARCHIVE_PATH/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :ApplicationProperties:Team $APPLE_TEAM_ID" "$ARCHIVE_PLIST" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Add :ApplicationProperties:Team string $APPLE_TEAM_ID" "$ARCHIVE_PLIST"
+
+if [[ ${#AUTH_ARGS[@]} -gt 0 ]]; then
+  log "Signing and uploading to TestFlight with the App Store Connect API key"
+else
+  log "Signing and uploading to TestFlight with Xcode's account"
+  echo "If macOS asks to use your signing key, enter your Mac password and choose Always Allow."
+fi
+# The odd expansion: macOS's bash 3.2 calls an empty array unbound.
 xcodebuild -exportArchive \
   -archivePath "$ARCHIVE_PATH" \
   -exportPath "$EXPORT_PATH" \
   -exportOptionsPlist "$EFFECTIVE_EXPORT_OPTIONS" \
   -allowProvisioningUpdates \
-  -authenticationKeyPath "$ASC_KEY_PATH" \
-  -authenticationKeyID "$ASC_KEY_ID" \
-  -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+  ${AUTH_ARGS[@]+"${AUTH_ARGS[@]}"}
 
 printf '\nTestFlight upload complete:\n  build %s of %s\n' "$BUILD_NUMBER" "$SCHEME"

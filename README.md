@@ -1,4 +1,4 @@
-# KVM Console for macOS and iPadOS
+# KVM Console for macOS, iPadOS and iOS
 
 A native SwiftUI client for hardware KVM-over-IP devices and RFB/VNC hosts. It started as a client for [Sipeed NanoKVM](https://github.com/sipeed/NanoKVM), and now also supports PiKVM-shaped GLKVM devices such as the GL.iNet Comet GL-RM1, macOS Apple Screen Sharing, and generic VNC servers.
 
@@ -18,6 +18,7 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 - Full keyboard capture, including shortcuts such as Cmd-W that browsers normally intercept
 - More reliable scrolling and absolute-positioning mouse input over HID WebSocket or RFB input events
 - iPadOS support with better hardware keyboard, modifier-key, pointer, and scrolling behavior
+- iPhone support: the viewer fills the screen, with an on-screen keyboard you can hide and a scrolling bar of modifier and arrow keys
 - Pinch-to-zoom on the remote video with a bottom-right minimap; pinching also pans (the grabbed video point follows the fingers), and the viewport follows the remote cursor toward the edges when zoomed in
 - Local cursor overlay for RFB sessions when the remote server does not include a cursor in the framebuffer
 - RFB frames are shown on the same video layer as H.264 and HEVC, so the GPU does the colour conversion and the CPU stays free for decoding
@@ -36,7 +37,7 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 ## Requirements
 
 - macOS 15 (Sequoia) or later for the Mac app
-- iPadOS 26 or later for the iPad app
+- iPadOS 26 or iOS 26, or later, for the iPad and iPhone app
 - A supported KVM device or RFB/VNC host reachable over the network
 
 ## Install
@@ -64,7 +65,7 @@ xcodebuild test \
   CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM=
 ```
 
-To run the iPadOS unit tests in Simulator:
+To run the iPad and iPhone app's unit tests in Simulator (name an iPhone to run them there):
 
 ```sh
 xcodebuild test \
@@ -79,6 +80,20 @@ To produce a locally signed build (no notarization):
 NOTARIZE=0 Scripts/build-developer-id.sh
 ```
 
+To build it and install it to `/Applications`, replacing the copy there (quit the app first):
+
+```sh
+make install
+```
+
+To build the iPad and iPhone app and upload it to TestFlight (one build covers both):
+
+```sh
+Scripts/build-testflight.sh
+```
+
+Run it in Terminal on a Mac where Xcode is signed in to an Apple account on the app's team (Xcode → Settings → Apple Accounts). It can use an App Store Connect API key instead; see [`DeveloperRelease.md`](DeveloperRelease.md).
+
 The app is built only on Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security, CryptoKit, Network), with no external Swift packages. RFB/VNC support is implemented in Swift: Apple Diffie-Hellman and standard VNC authentication, Apple's encrypted record layer, Apple Adaptive/ZRLE/Raw/CopyRect decoding, and High Performance's HEVC video and sound over SRTP/UDP, decoded with VideoToolbox and AVFoundation.
 
 ## Project layout
@@ -92,20 +107,20 @@ KVMConsole/
   Video/         macOS video render view
   Resources/     macOS Info.plist, entitlements
 KVMConsoleiPad/
-  App/           iPadOS SwiftUI entry point
-  UI/            iPad viewer and modifier-key controls
-  Input/         iPad keyboard and pointer capture
-  Video/         iPad video render view
-  Resources/     iPadOS Info.plist, entitlements
+  App/           iPadOS and iOS SwiftUI entry point
+  UI/            iPad and iPhone viewer and modifier-key controls
+  Input/         iPad and iPhone keyboard and pointer capture
+  Video/         iPad and iPhone video render view
+  Resources/     iPadOS and iOS Info.plist, entitlements
 KVMConsoleTests/    macOS XCTest unit tests
-KVMConsoleiPadTests/  iPadOS XCTest unit tests
+KVMConsoleiPadTests/  iPadOS and iOS XCTest unit tests
 Scripts/         Signed/notarized macOS build and local TestFlight upload
 ```
 
 ## Releasing
 
-See [`DeveloperRelease.md`](DeveloperRelease.md) for the macOS release pipeline (Developer ID signing and notarization in GitHub Actions) and the local TestFlight upload of the iPad app.
+See [`DeveloperRelease.md`](DeveloperRelease.md) for the macOS release pipeline (Developer ID signing and notarization in GitHub Actions) and the local TestFlight upload of the iPad and iPhone app.
 
 ## License
 
-KVM Console for macOS and iPadOS is released under the [MIT License](LICENSE).
+KVM Console for macOS, iPadOS and iOS is released under the [MIT License](LICENSE).

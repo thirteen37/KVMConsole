@@ -11,6 +11,7 @@ struct VirtualKeyTap: Equatable {
 struct KeyboardCaptureView: UIViewRepresentable {
     let isEnabled: Bool
     let keyboardFocusToken: Int
+    let showsSoftwareKeyboard: Bool
     let extraModifierByte: UInt8
     let pendingVirtualKey: VirtualKeyTap?
     let onKeyboardReport: @MainActor (HIDKeyboardReport) -> Void
@@ -23,6 +24,7 @@ struct KeyboardCaptureView: UIViewRepresentable {
         view.onKeyboardRelease = onKeyboardRelease
         view.onMomentaryModifiersConsumed = onMomentaryModifiersConsumed
         view.isCaptureEnabled = isEnabled
+        view.showsSoftwareKeyboard = showsSoftwareKeyboard
         view.extraModifierByte = extraModifierByte
         return view
     }
@@ -32,6 +34,7 @@ struct KeyboardCaptureView: UIViewRepresentable {
         uiView.onKeyboardRelease = onKeyboardRelease
         uiView.onMomentaryModifiersConsumed = onMomentaryModifiersConsumed
         uiView.isCaptureEnabled = isEnabled
+        uiView.showsSoftwareKeyboard = showsSoftwareKeyboard
         uiView.extraModifierByte = extraModifierByte
         if context.coordinator.lastKeyboardFocusToken != keyboardFocusToken {
             context.coordinator.lastKeyboardFocusToken = keyboardFocusToken
@@ -63,15 +66,32 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
             }
         }
     }
+    /// Off, the view stays first responder, so hardware keys still arrive, with an empty
+    /// input view in the on-screen keyboard's place. An iPhone's keyboard has no key to
+    /// dismiss it, and covers much of the remote screen.
+    var showsSoftwareKeyboard = true {
+        didSet {
+            if showsSoftwareKeyboard != oldValue { reloadInputViews() }
+        }
+    }
     var extraModifierByte: UInt8 = 0
     var onKeyboardReport: (@MainActor (HIDKeyboardReport) -> Void)?
     var onKeyboardRelease: (@MainActor (HIDKeyboardReport) -> Void)?
     var onMomentaryModifiersConsumed: (@MainActor () -> Void)?
 
+    // Text goes to the host key by key, so the keyboard must not alter it.
+    var autocapitalizationType: UITextAutocapitalizationType = .none
+    var autocorrectionType: UITextAutocorrectionType = .no
+    var spellCheckingType: UITextSpellCheckingType = .no
+    var smartQuotesType: UITextSmartQuotesType = .no
+    var smartDashesType: UITextSmartDashesType = .no
+
+    private let emptyInputView = UIView(frame: .zero)
     private let builder = HIDKeyboardReportBuilder()
     private let virtualKeySequencer = SynthesizedTapSequencer()
 
     override var canBecomeFirstResponder: Bool { true }
+    override var inputView: UIView? { showsSoftwareKeyboard ? nil : emptyInputView }
     var hasText: Bool { false }
 
     override init(frame: CGRect) {

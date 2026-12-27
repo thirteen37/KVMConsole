@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Native Swift/SwiftUI client for hardware KVM-over-IP devices. It originated as a **NanoKVM** client and is now branded as **KVM Console**, with shared backend abstractions for NanoKVM, GLKVM, Apple Screen Sharing and VNC (RFB) hosts. Two app targets — macOS (`KVMConsole`) and iPadOS (`KVMConsoleiPad`) — share a local Swift package `KVMCore` for networking, session, video decode, HID reports, persistence, and the cross-platform SwiftUI views. Both apps ship under bundle ID `io.lyx.KVMConsole`.
+Native Swift/SwiftUI client for hardware KVM-over-IP devices. It originated as a **NanoKVM** client and is now branded as **KVM Console**, with shared backend abstractions for NanoKVM, GLKVM, Apple Screen Sharing and VNC (RFB) hosts. Two app targets — macOS (`KVMConsole`) and a universal iPadOS/iOS app (`KVMConsoleiPad`, named before it ran on iPhone) — share a local Swift package `KVMCore` for networking, session, video decode, HID reports, persistence, and the cross-platform SwiftUI views. Both apps ship under bundle ID `io.lyx.KVMConsole`.
 
 ## Build / test
 
@@ -31,15 +31,18 @@ swift test --package-path KVMCore
 
 # Local signed macOS build (skip notarization)
 NOTARIZE=0 Scripts/build-developer-id.sh
+
+# Build it and install to /Applications, replacing the copy there (quit the app first)
+make install
 ```
 
-Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Release triggers `release.yml`, which builds the macOS app off the tag with a timestamp build number, via Developer ID signing + notarization. The iPadOS app isn't built in CI: upload it to TestFlight locally with `Scripts/build-testflight.sh` (cloud-signed with an App Store Connect API key). Marketing version and build number have a single source of truth in `project.yml` (`settings.base` → `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`), referenced by both targets' Info.plist. CI workflows live in `.github/workflows/` — `test.yml` (the macOS app tests only; run the package and iPadOS tests locally before pushing), `build-developer-id.yml`, `release.yml`.
+Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Release triggers `release.yml`, which builds the macOS app off the tag with a timestamp build number, via Developer ID signing + notarization. The iPadOS/iOS app isn't built in CI: upload it to TestFlight locally with `Scripts/build-testflight.sh` (signed with Xcode's own Apple account, or an App Store Connect API key if one is set). Marketing version and build number have a single source of truth in `project.yml` (`settings.base` → `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION`), referenced by both targets' Info.plist. CI workflows live in `.github/workflows/` — `test.yml` (the macOS app tests only; run the package and iPadOS tests locally before pushing), `build-developer-id.yml`, `release.yml`.
 
 ## Toolchain
 
 - Swift 6.0, `SWIFT_STRICT_CONCURRENCY: complete`
-- macOS 15 / iPadOS 26 deployment target
-- iPadOS app: `TARGETED_DEVICE_FAMILY=2` (iPad only — no iPhone, no Catalyst)
+- macOS 15 / iPadOS 26 / iOS 26 deployment target
+- iPadOS/iOS app: `TARGETED_DEVICE_FAMILY=1,2` (iPad and iPhone, no Catalyst)
 - macOS app: hardened runtime, **not** sandboxed (the App Sandbox was dropped to get raw `/dev/cu.*` access for NanoKVM USB); the only entitlement is `device.camera`
 - No external Swift packages — only Apple frameworks (SwiftUI, AppKit/UIKit, AVFoundation, VideoToolbox, CoreMedia, CoreVideo, Security, CryptoKit, Network)
 
@@ -65,8 +68,8 @@ Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Re
 - `Resources/` — `Info.plist`, `KVMConsole.entitlements`
 - `Assets.xcassets/AppIcon`
 
-`KVMConsoleiPad/` — iPadOS app target.
-- `App/KVMConsoleiPadApp.swift` — two scenes mirroring macOS: a `WindowGroup` Connections list plus a value-parameterized `WindowGroup("Viewer", for: Device.ID.self)`; connecting opens a separate viewer window so devices run side-by-side under Stage Manager (`UIApplicationSupportsMultipleScenes`)
+`KVMConsoleiPad/` — iPadOS and iOS app target. Layout differences on iPhone branch on `DeviceIdiom.isPhone` (KVMCore).
+- `App/KVMConsoleiPadApp.swift` — two scenes mirroring macOS: a `WindowGroup` Connections list plus a value-parameterized `WindowGroup("Viewer", for: Device.ID.self)`; connecting opens a separate viewer window so devices run side-by-side under Stage Manager (`UIApplicationSupportsMultipleScenes`). An iPhone has one window, so there the viewer is a full-screen cover over the list (not a push: swipe-back would take drags meant for the remote screen)
 - `UI/` — `ViewerView`, `ViewerHostView`, `ModifierKeyBar` (Ctrl/Alt/Cmd/Shift/Win on-screen bar, tap = momentary, long-press = lock)
 - `Input/` — `KeyboardCaptureView` (`UIPress`/`UIKey`), `PointerCaptureView` (`UIHover`/`UIPan`/`UITap`)
 - `Video/VideoRenderView.swift` — `UIViewRepresentable` wrapper over `SampleBufferDisplay`

@@ -33,6 +33,8 @@ struct ModifierKeyState: Equatable {
 
 struct ModifierKeyBar: View {
     @Binding var state: ModifierKeyState
+    /// An iPhone's on-screen keyboard has no arrow keys.
+    var showsArrowKeys = false
     let onAction: (UInt8, UInt8) -> Void
 
     private let keys: [(title: String, bit: UInt8)] = [
@@ -44,15 +46,40 @@ struct ModifierKeyBar: View {
     ]
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            keyRow
+            ScrollView(.horizontal) { keyRow }
+                .scrollIndicators(.hidden)
+        }
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var keyRow: some View {
         HStack(spacing: 8) {
             ForEach(keys, id: \.title) { key in
                 ModifierButton(title: key.title, bit: key.bit, state: $state)
             }
             actionButton("Esc", usage: 0x29)
             actionButton("Tab", usage: 0x2B)
+            if showsArrowKeys {
+                arrowButton("Left", symbol: "arrow.left", usage: 0x50)
+                arrowButton("Up", symbol: "arrow.up", usage: 0x52)
+                arrowButton("Down", symbol: "arrow.down", usage: 0x51)
+                arrowButton("Right", symbol: "arrow.right", usage: 0x4F)
+            }
         }
-        .padding(8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func arrowButton(_ title: String, symbol: String, usage: UInt8) -> some View {
+        Button {
+            onAction(usage, state.activeModifierByte)
+            state.consumeMomentary()
+        } label: {
+            Label(title, systemImage: symbol)
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.bordered)
     }
 
     private func actionButton(_ title: String, usage: UInt8) -> some View {

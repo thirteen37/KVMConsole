@@ -15,7 +15,7 @@ struct FirmwareUpdateView: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 380, alignment: .leading)
+        .frame(minWidth: DeviceIdiom.isPhone ? nil : 380, alignment: .leading)
     }
 
     @ViewBuilder private var content: some View {
@@ -50,15 +50,19 @@ struct FirmwareUpdateView: View {
         case .available:
             Button("Later", role: .cancel) { model.dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .sheetButton()
             Button("Update Now") { model.install(device) }
                 .keyboardShortcut(.defaultAction)
+                .sheetButton(isDefault: true)
         case .checking, .installing, .restarting, nil:
             // The work carries on; the device's row keeps showing it.
             Button("Hide") { model.dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .sheetButton()
         case .upToDate, .finished, .failed:
             Button("Done") { model.dismiss() }
                 .keyboardShortcut(.defaultAction)
+                .sheetButton(isDefault: true)
         }
     }
 
