@@ -41,12 +41,9 @@ struct ViewerView: View {
     @StateObject private var model: ViewerViewModel
     @State private var window: NSWindow?
     @State private var coordinator: FullscreenKeyCaptureCoordinator?
-    @State private var toolbarHideTask: Task<Void, Never>?
     @State private var videoAreaSize: CGSize = .zero
     /// App-wide: the host cursor in H.264 video lags a full round trip behind the mouse.
     @AppStorage("showsLocalCursor") private var showsLocalCursor = true
-
-    private static let toolbarHideDelayNs: UInt64 = 2_000_000_000
 
     init(device: Device, onConnected: ((Device.ID) -> Void)? = nil) {
         _model = StateObject(wrappedValue: ViewerViewModel(device: device, onConnected: onConnected))
@@ -75,6 +72,8 @@ struct ViewerView: View {
             attachWindow(newWindow)
         })
         .toolbar { toolbarContent }
+        // Slides over the video with the menu bar instead of pushing the video down.
+        .windowToolbarFullScreenVisibility(.onHover)
         .animation(.easeInOut(duration: 0.25), value: model.showFullscreenBanner)
         .animation(.easeInOut(duration: 0.25), value: model.fullscreenKeyCaptureMode)
         .animation(.easeInOut(duration: 0.25), value: model.isKeyboardCaptureEnabled)
@@ -472,9 +471,9 @@ struct ViewerView: View {
         }
     }
 
-    /// The size High Performance sizes the Mac's virtual display to. A full screen's toolbar
-    /// comes and goes over it, and each change would restart the stream, so there it is the
-    /// screen below the camera housing.
+    /// The size High Performance sizes the Mac's virtual display to. Each change restarts the
+    /// stream, so in full screen it is the screen below the camera housing, whatever the view
+    /// measures while the window animates.
     private func reportWindowSize() {
         var size = videoAreaSize
         if model.isFullscreen, let screen = window?.screen {
@@ -489,7 +488,6 @@ struct ViewerView: View {
 
     private func handleEnterFullScreen() {
         guard let window else { return }
-        window.toolbar?.isVisible = false
         model.isFullscreen = true
         reportWindowSize()
         let coord = FullscreenKeyCaptureCoordinator(
@@ -497,8 +495,6 @@ struct ViewerView: View {
             allowsKeyRepeat: allowsKeyRepeat,
             onKeyboardReport: { [model] report in model.sendKeyboardReport(report) },
             onTripleEscape: { [model] in model.handleTripleEscape() },
-            onTopEdgeHover: { revealToolbar() },
-            onTopEdgeLeft: { scheduleToolbarHide() },
             onCaptureModeChange: { [model] mode in model.setFullscreenKeyCaptureMode(mode) }
         )
         coord.start(window: window)
@@ -509,36 +505,15 @@ struct ViewerView: View {
     private func handleExitFullScreen() {
         coordinator?.stop()
         coordinator = nil
-        toolbarHideTask?.cancel()
-        toolbarHideTask = nil
-        window?.toolbar?.isVisible = true
         model.isFullscreen = false
         reportWindowSize()
         model.clearFullscreenBanner()
-    }
-
-    private func revealToolbar() {
-        toolbarHideTask?.cancel()
-        toolbarHideTask = nil
-        window?.toolbar?.isVisible = true
-    }
-
-    private func scheduleToolbarHide() {
-        guard window?.toolbar?.isVisible == true else { return }
-        toolbarHideTask?.cancel()
-        toolbarHideTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: Self.toolbarHideDelayNs)
-            guard !Task.isCancelled else { return }
-            window?.toolbar?.isVisible = false
-        }
     }
 
     private func cleanupWindowResources() {
         viewerLog.info("Viewer window closing; cleaning up window resources")
         coordinator?.stop()
         coordinator = nil
-        toolbarHideTask?.cancel()
-        toolbarHideTask = nil
         model.clearFullscreenBanner()
         model.disconnect()
     }
