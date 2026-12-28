@@ -131,27 +131,42 @@ public struct ConnectionManagerView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+#if os(iOS)
+        // A segmented control draws its own glass in an iOS bar, so sharing the
+        // bar's glass with the Add button stacks two outlines.
+        ToolbarItem(placement: .primaryAction) { layoutPicker }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .primaryAction) { addButton }
+#else
         ToolbarItemGroup(placement: .primaryAction) {
-            Picker("Layout", selection: layoutBinding) {
-                Label("Grid", systemImage: "square.grid.2x2")
-                    .labelStyle(.iconOnly)
-                    .tag(ConnectionListLayout.grid)
-                Label("List", systemImage: "list.bullet")
-                    .labelStyle(.iconOnly)
-                    .tag(ConnectionListLayout.list)
-            }
-            .pickerStyle(.segmented)
-            // Else it fills an iPhone's landscape bar and cuts off the title.
-            .fixedSize()
-            .help("Layout")
-
-            Button {
-                startAdd()
-            } label: {
-                Label("Add", systemImage: "plus")
-            }
-            .help("Add connection")
+            layoutPicker
+            addButton
         }
+#endif
+    }
+
+    private var layoutPicker: some View {
+        Picker("Layout", selection: layoutBinding) {
+            Label("Grid", systemImage: "square.grid.2x2")
+                .labelStyle(.iconOnly)
+                .tag(ConnectionListLayout.grid)
+            Label("List", systemImage: "list.bullet")
+                .labelStyle(.iconOnly)
+                .tag(ConnectionListLayout.list)
+        }
+        .pickerStyle(.segmented)
+        // Else it fills an iPhone's landscape bar and cuts off the title.
+        .fixedSize()
+        .help("Layout")
+    }
+
+    private var addButton: some View {
+        Button {
+            startAdd()
+        } label: {
+            Label("Add", systemImage: "plus")
+        }
+        .help("Add connection")
     }
 
     private var layout: ConnectionListLayout {
