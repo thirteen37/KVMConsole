@@ -315,10 +315,10 @@ struct ViewerView: View {
                 Menu {
                     powerButtons
                 } label: {
-                    Label("Power", systemImage: "power")
+                    HostPowerLabel(status: model.hostStatus, isActive: model.state == .streaming)
                 }
                 .disabled(model.powerControl == nil)
-                .help("ATX power")
+                .help(model.hostStatus.powerDescription)
             }
 
             if model.supportsAppleModes {
@@ -374,7 +374,7 @@ struct ViewerView: View {
         if model.supportsHostStatus, model.state == .streaming {
             let host = HostStatusIndicators(status: model.hostStatus, isActive: true)
             Section {
-                Text(host.powerTooltip)
+                Text(model.hostStatus.powerDescription)
                 Text(host.hdmiTooltip)
             }
         }

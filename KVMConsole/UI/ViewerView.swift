@@ -292,10 +292,10 @@ struct ViewerView: View {
                     Button("Reset") { model.resetPower() }
                     Button("Long Press Power") { model.longPressPower() }
                 } label: {
-                    Label("Power", systemImage: "power")
+                    HostPowerLabel(status: model.hostStatus, isActive: model.state == .streaming)
                 }
                 .disabled(model.powerControl == nil)
-                .help("ATX power")
+                .help(model.hostStatus.powerDescription)
             }
 
             if model.supportsAppleModes {
