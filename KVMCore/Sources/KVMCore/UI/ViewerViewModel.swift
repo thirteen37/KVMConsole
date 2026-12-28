@@ -13,18 +13,32 @@ public final class ViewerViewModel: ObservableObject {
     @Published public var state: KVMSessionState = .disconnected
     @Published public var errorMessage: String?
     @Published public var videoSize: CGSize?
-    @Published public var isKeyboardCaptureEnabled = true
-    @Published public var isMouseCaptureEnabled = true
-    @Published public var isScrollInverted = true
+    // The toggles are remembered per device.
+    @Published public var isKeyboardCaptureEnabled: Bool {
+        didSet { viewerState.isKeyboardCaptureEnabled = isKeyboardCaptureEnabled }
+    }
+    @Published public var isMouseCaptureEnabled: Bool {
+        didSet { viewerState.isMouseCaptureEnabled = isMouseCaptureEnabled }
+    }
+    @Published public var isScrollInverted: Bool {
+        didSet { viewerState.isScrollInverted = isScrollInverted }
+    }
+    /// The dot to aim with: the host cursor in H.264 video lags a full round trip behind the mouse.
+    @Published public var showsLocalCursor: Bool {
+        didSet { viewerState.showsLocalCursor = showsLocalCursor }
+    }
     @Published public var passwordPrompt: String?
     @Published public var passwordInput: String = ""
     @Published public var isFullscreen: Bool = false
     @Published public var showFullscreenBanner: Bool = false
     @Published public var fullscreenKeyCaptureMode: FullscreenKeyCaptureMode = .off
     @Published public var hostStatus: KVMHostStatus?
-    /// This window's sound, where the session brings any (High Performance). Not remembered.
-    @Published public var isSoundMuted = false {
-        didSet { (session as? RFBSession)?.setSoundMuted(isSoundMuted) }
+    /// This window's sound, where the session brings any (High Performance).
+    @Published public var isSoundMuted: Bool {
+        didSet {
+            viewerState.isSoundMuted = isSoundMuted
+            (session as? RFBSession)?.setSoundMuted(isSoundMuted)
+        }
     }
     /// The remote pointer's shape, where the server sends one; nil until it does.
     @Published public private(set) var remoteCursor: RemoteCursor?
@@ -37,6 +51,12 @@ public final class ViewerViewModel: ObservableObject {
 
     private let session: any KVMSession
     private let passwordStore: PasswordStore
+    private let viewerStates: ViewerStateStore
+    private var viewerState: ViewerState {
+        didSet {
+            if viewerState != oldValue { viewerStates.save(viewerState, for: device.id) }
+        }
+    }
     private let onConnected: ((Device.ID) -> Void)?
     private var bannerTask: Task<Void, Never>?
     /// App Nap throttles an unwatched app's sockets and timers until its streams freeze.
@@ -47,12 +67,21 @@ public final class ViewerViewModel: ObservableObject {
     public init(
         device: Device,
         passwordStore: PasswordStore = KeychainPasswordStore(),
+        viewerStates: ViewerStateStore = ViewerStateStore(),
         session injectedSession: (any KVMSession)? = nil,
         onConnected: ((Device.ID) -> Void)? = nil
     ) {
         let renderCoordinator = SampleBufferRenderCoordinator()
-        self.device = device
+        let viewerState = viewerStates.state(for: device.id)
+        _device = Published(initialValue: device)
         self.passwordStore = passwordStore
+        self.viewerStates = viewerStates
+        self.viewerState = viewerState
+        _isKeyboardCaptureEnabled = Published(initialValue: viewerState.isKeyboardCaptureEnabled ?? true)
+        _isMouseCaptureEnabled = Published(initialValue: viewerState.isMouseCaptureEnabled ?? true)
+        _isScrollInverted = Published(initialValue: viewerState.isScrollInverted ?? true)
+        _showsLocalCursor = Published(initialValue: viewerState.showsLocalCursor ?? true)
+        _isSoundMuted = Published(initialValue: viewerState.isSoundMuted ?? false)
         self.onConnected = onConnected
         self.renderCoordinator = renderCoordinator
         self.session = injectedSession ?? KVMSessionFactory.make(
@@ -60,6 +89,7 @@ public final class ViewerViewModel: ObservableObject {
             passwordStore: passwordStore,
             renderCoordinator: renderCoordinator
         )
+        (session as? RFBSession)?.setSoundMuted(isSoundMuted)
         session.onStateChange = { [weak self] state in
             guard let self else { return }
             self.state = state
@@ -155,9 +185,18 @@ public final class ViewerViewModel: ObservableObject {
         session.disconnect(updateState: true)
     }
 
+    /// The macOS window's frame, as `NSWindow.frameDescriptor` gives it.
+    public var windowFrame: String? {
+        get { viewerState.windowFrame }
+        set { viewerState.windowFrame = newValue }
+    }
+
     public func handleTripleEscape() {
+        // Leaving full screen isn't a choice to have input off the next time.
+        let remembered = viewerState
         isKeyboardCaptureEnabled = false
         isMouseCaptureEnabled = false
+        viewerState = remembered
         toggleFullscreen?()
     }
 

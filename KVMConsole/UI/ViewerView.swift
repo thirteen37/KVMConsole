@@ -42,8 +42,8 @@ struct ViewerView: View {
     @State private var window: NSWindow?
     @State private var coordinator: FullscreenKeyCaptureCoordinator?
     @State private var videoAreaSize: CGSize = .zero
-    /// App-wide: the host cursor in H.264 video lags a full round trip behind the mouse.
-    @AppStorage("showsLocalCursor") private var showsLocalCursor = true
+    /// Off until the remembered frame is back, and in full screen, whose frame isn't the window's.
+    @State private var remembersWindowFrame = false
 
     init(device: Device, onConnected: ((Device.ID) -> Void)? = nil) {
         _model = StateObject(wrappedValue: ViewerViewModel(device: device, onConnected: onConnected))
@@ -77,6 +77,16 @@ struct ViewerView: View {
         .animation(.easeInOut(duration: 0.25), value: model.showFullscreenBanner)
         .animation(.easeInOut(duration: 0.25), value: model.fullscreenKeyCaptureMode)
         .animation(.easeInOut(duration: 0.25), value: model.isKeyboardCaptureEnabled)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMoveNotification)) { note in
+            rememberWindowFrame(note)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
+            rememberWindowFrame(note)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
+            guard let w = note.object as? NSWindow, w === window else { return }
+            remembersWindowFrame = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
             guard let w = note.object as? NSWindow, w === window else { return }
             handleEnterFullScreen()
@@ -138,7 +148,7 @@ struct ViewerView: View {
         guard model.device.kvmType.videoIncludesCursor else {
             return model.remoteCursor.flatMap(Self.cursor(for:)) ?? .arrow
         }
-        return showsLocalCursor ? CaptureNSView.dotCursor : nil
+        return model.showsLocalCursor ? CaptureNSView.dotCursor : nil
     }
 
     /// One NSCursor per remote shape, so the cursor rect only resets when the shape changes.
@@ -200,12 +210,12 @@ struct ViewerView: View {
                   : "Natural scroll direction — click to invert")
 
             if model.device.kvmType.videoIncludesCursor {
-                Toggle(isOn: $showsLocalCursor) {
+                Toggle(isOn: $model.showsLocalCursor) {
                     Label("Local Cursor", systemImage: "smallcircle.filled.circle")
                 }
                 .toggleStyle(.button)
                 .labelStyle(.iconOnly)
-                .help(showsLocalCursor
+                .help(model.showsLocalCursor
                       ? "Showing a local dot to aim with — click to hide it"
                       : "Local cursor hidden — click to show a dot that tracks the mouse without lag")
             }
@@ -460,6 +470,9 @@ struct ViewerView: View {
     }
 
     private func attachWindow(_ newWindow: NSWindow?) {
+        if let newWindow, newWindow !== window {
+            restoreWindowFrame(of: newWindow)
+        }
         window = newWindow
         guard let newWindow else {
             model.toggleFullscreen = nil
@@ -469,6 +482,24 @@ struct ViewerView: View {
         model.toggleFullscreen = { [weak newWindow] in
             newWindow?.toggleFullScreen(nil)
         }
+    }
+
+    private func restoreWindowFrame(of window: NSWindow) {
+        remembersWindowFrame = false
+        guard !window.styleMask.contains(.fullScreen) else { return }
+        let frame = model.windowFrame
+        if let frame { window.setFrame(from: frame) }
+        // SwiftUI places a new window after its views join it, so the frame goes on again.
+        DispatchQueue.main.async {
+            if let frame { window.setFrame(from: frame) }
+            remembersWindowFrame = true
+        }
+    }
+
+    private func rememberWindowFrame(_ note: Notification) {
+        guard remembersWindowFrame, let w = note.object as? NSWindow, w === window,
+              !w.styleMask.contains(.fullScreen) else { return }
+        model.windowFrame = w.frameDescriptor
     }
 
     /// The size High Performance sizes the Mac's virtual display to. Each change restarts the
@@ -506,6 +537,7 @@ struct ViewerView: View {
         coordinator?.stop()
         coordinator = nil
         model.isFullscreen = false
+        remembersWindowFrame = true
         reportWindowSize()
         model.clearFullscreenBanner()
     }

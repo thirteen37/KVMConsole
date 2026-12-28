@@ -6,16 +6,19 @@ public final class SavedDevicesStore: ObservableObject {
 
     private let storeURL: URL
     private let passwordStore: PasswordStore
+    private let viewerStates: ViewerStateStore
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
     public init(
         storeURL: URL? = nil,
-        passwordStore: PasswordStore = KeychainPasswordStore()
+        passwordStore: PasswordStore = KeychainPasswordStore(),
+        viewerStates: ViewerStateStore = ViewerStateStore()
     ) {
         let resolvedStoreURL = storeURL ?? Self.defaultStoreURL()
         self.storeURL = resolvedStoreURL
         self.passwordStore = passwordStore
+        self.viewerStates = viewerStates
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         self.encoder = encoder
@@ -58,6 +61,7 @@ public final class SavedDevicesStore: ObservableObject {
         guard let index = devices.firstIndex(where: { $0.id == device.id }) else { return }
         devices.remove(at: index)
         try? passwordStore.deletePassword(for: keychainAccount(for: device))
+        viewerStates.removeState(for: device.id)
         persist()
     }
 

@@ -57,7 +57,7 @@ Release pipeline is documented in `DeveloperRelease.md`. One published GitHub Re
 - `Video/` — `H264Decoder` (VideoToolbox), `H264AnnexBParser`, `RFBAppleHEVCDecoder`, `RFBAppleAdaptiveDecoder` (Apple Standard, CPU), `RFBZRLEDecoder`, `RFBFramebuffer` (RFB frames into pooled pixel buffers), `SampleBufferDisplay` (shared `AVSampleBufferDisplayLayer` config)
 - `Audio/` — `RFBAppleSound` (High Performance sound)
 - `Input/` — `HIDKeyboardReport`, `HIDMouseReport`, `HIDModifierBit`, `MouseMoveCoalescer`, `TripleEscapeDetector`
-- `Persistence/` — `KeychainPasswordStore`
+- `Persistence/` — `KeychainPasswordStore`, `ViewerStateStore` (each device's last toggles and macOS window frame, in `UserDefaults`)
 - `UI/` — `ConnectionManagerView`, `DeviceEditorView`, `FirmwareUpdateModel` / `FirmwareUpdateView`, `ViewerViewModel` (also holds off App Nap while connecting or streaming), `ViewerZoomState` (pinch/pan state shared by both viewers), `MinimapView` (overlay shown while zoomed) — pure SwiftUI, used by both apps
 
 `KVMConsole/` — macOS app target.
