@@ -265,16 +265,17 @@ struct ViewerView: View {
                     )
                 }
 
-                Label(model.state.displayText, systemImage: connectionSymbol)
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(statusColor)
-                    .help(model.state.displayText)
-
-                if let stats = model.streamStats {
+                // The figures say it is streaming; the state shows only without them.
+                if model.state == .streaming, let stats = model.streamStats {
                     Text(stats.summary)
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help("Frame rate · bitrate · round trip to the device")
+                } else {
+                    Label(model.state.displayText, systemImage: connectionSymbol)
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(statusColor)
+                        .help(model.state.displayText)
                 }
             }
             .padding(.horizontal, 12)

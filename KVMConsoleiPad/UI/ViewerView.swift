@@ -293,18 +293,19 @@ struct ViewerView: View {
                     )
                 }
 
-                HStack(spacing: 4) {
-                    Image(systemName: connectionSymbol)
-                        .foregroundStyle(statusColor)
-                    Text(model.state.displayText)
-                        .font(.callout)
-                }
-
-                if let stats = model.streamStats {
+                // The figures say it is streaming; the state shows only without them.
+                if model.state == .streaming, let stats = model.streamStats {
                     Text(stats.summary)
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help("Frame rate · bitrate · round trip to the device")
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: connectionSymbol)
+                            .foregroundStyle(statusColor)
+                        Text(model.state.displayText)
+                            .font(.callout)
+                    }
                 }
             }
             .padding(.horizontal, 12)
