@@ -191,6 +191,12 @@ public final class ViewerViewModel: ObservableObject {
         set { viewerState.windowFrame = newValue }
     }
 
+    /// Whether the viewer was last left in full screen, unlike `isFullscreen`, which is now.
+    public var reopensInFullscreen: Bool {
+        get { viewerState.isFullscreen ?? false }
+        set { viewerState.isFullscreen = newValue }
+    }
+
     public func handleTripleEscape() {
         // Leaving full screen isn't a choice to have input off the next time.
         let remembered = viewerState

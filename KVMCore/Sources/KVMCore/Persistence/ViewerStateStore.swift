@@ -9,6 +9,7 @@ public struct ViewerState: Codable, Equatable, Sendable {
     public var showsLocalCursor: Bool?
     /// The macOS window's `frameDescriptor`, which also names the screen it was on.
     public var windowFrame: String?
+    public var isFullscreen: Bool?
 
     public init() {}
 }

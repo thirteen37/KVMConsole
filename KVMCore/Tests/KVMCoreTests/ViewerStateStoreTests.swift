@@ -24,6 +24,7 @@ final class ViewerStateStoreTests: XCTestCase {
         XCTAssertTrue(model.showsLocalCursor)
         XCTAssertFalse(model.isSoundMuted)
         XCTAssertNil(model.windowFrame)
+        XCTAssertFalse(model.reopensInFullscreen)
     }
 
     func test_reopenedViewerKeepsItsState() {
@@ -35,6 +36,7 @@ final class ViewerStateStoreTests: XCTestCase {
         model.showsLocalCursor = false
         model.isSoundMuted = true
         model.windowFrame = "10 20 1000 700 0 0 1920 1080 "
+        model.reopensInFullscreen = true
 
         let reopened = makeModel(for: device)
 
@@ -44,6 +46,7 @@ final class ViewerStateStoreTests: XCTestCase {
         XCTAssertFalse(reopened.showsLocalCursor)
         XCTAssertTrue(reopened.isSoundMuted)
         XCTAssertEqual(reopened.windowFrame, "10 20 1000 700 0 0 1920 1080 ")
+        XCTAssertTrue(reopened.reopensInFullscreen)
     }
 
     func test_devicesDoNotShareState() {

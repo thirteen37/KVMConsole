@@ -493,6 +493,22 @@ struct ViewerView: View {
         DispatchQueue.main.async {
             if let frame { window.setFrame(from: frame) }
             remembersWindowFrame = true
+            if model.reopensInFullscreen { enterFullScreenOnceVisible(window) }
+        }
+    }
+
+    /// A window that isn't on screen yet ignores the request.
+    private func enterFullScreenOnceVisible(_ window: NSWindow) {
+        Task { [weak window] in
+            for _ in 0..<40 {
+                guard let window else { return }
+                if window.isVisible {
+                    // macOS may already have put it back itself, relaunching the app.
+                    if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
         }
     }
 
@@ -520,6 +536,7 @@ struct ViewerView: View {
     private func handleEnterFullScreen() {
         guard let window else { return }
         model.isFullscreen = true
+        model.reopensInFullscreen = true
         reportWindowSize()
         let coord = FullscreenKeyCaptureCoordinator(
             isCapturing: { [model] in model.isKeyboardCaptureEnabled },
@@ -537,6 +554,10 @@ struct ViewerView: View {
         coordinator?.stop()
         coordinator = nil
         model.isFullscreen = false
+        // Closing a full-screen window can also end full screen; that one should reopen in it.
+        DispatchQueue.main.async { [weak window] in
+            if window?.isVisible == true { model.reopensInFullscreen = false }
+        }
         remembersWindowFrame = true
         reportWindowSize()
         model.clearFullscreenBanner()
