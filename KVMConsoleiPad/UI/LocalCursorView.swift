@@ -18,7 +18,7 @@ struct LocalCursorView: View {
                     CursorArrowShape()
                         .fill(Color.white)
                     CursorArrowShape()
-                        .stroke(Color.white.opacity(0.9), lineWidth: 1)
+                        .stroke(Color.white, lineWidth: 1)
                 }
                 .frame(width: cursorSize.width, height: cursorSize.height)
                 // One shadow for the whole arrow; otherwise each layer casts its own onto the fill.
