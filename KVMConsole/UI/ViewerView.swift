@@ -12,9 +12,11 @@ struct ViewerHostView: View {
     var body: some View {
         Group {
             if let deviceID, let device = devicesStore.device(id: deviceID) {
-                ViewerView(device: device) { id in
-                    devicesStore.markConnected(id)
-                }
+                ViewerView(
+                    device: device,
+                    onConnected: { devicesStore.markConnected($0) },
+                    onAppleModeChange: { devicesStore.setAppleScreenSharingMode($1, for: $0) }
+                )
                     .navigationTitle(device.name)
                     .navigationSubtitle(device.host)
             } else {
@@ -45,8 +47,16 @@ struct ViewerView: View {
     /// Off until the remembered frame is back, and in full screen, whose frame isn't the window's.
     @State private var remembersWindowFrame = false
 
-    init(device: Device, onConnected: ((Device.ID) -> Void)? = nil) {
-        _model = StateObject(wrappedValue: ViewerViewModel(device: device, onConnected: onConnected))
+    init(
+        device: Device,
+        onConnected: ((Device.ID) -> Void)? = nil,
+        onAppleModeChange: ((Device.ID, Device.AppleScreenSharingMode) -> Void)? = nil
+    ) {
+        _model = StateObject(wrappedValue: ViewerViewModel(
+            device: device,
+            onConnected: onConnected,
+            onAppleModeChange: onAppleModeChange
+        ))
     }
 
     var body: some View {
@@ -286,6 +296,10 @@ struct ViewerView: View {
                 }
                 .disabled(model.powerControl == nil)
                 .help("ATX power")
+            }
+
+            if model.supportsAppleModes {
+                AppleModeMenu(model: model)
             }
 
             Button {

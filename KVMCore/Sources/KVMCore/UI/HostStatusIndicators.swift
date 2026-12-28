@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Symbols only: a toolbar at the window's minimum width has no room for words, and cut them short.
 public struct HostStatusIndicators: View {
     private let status: KVMHostStatus?
     private let isActive: Bool
@@ -11,25 +12,21 @@ public struct HostStatusIndicators: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            indicator(symbol: powerSymbol, text: "Power", style: powerStyle, tooltip: powerTooltip)
-            indicator(symbol: hdmiSymbol, text: "HDMI", style: hdmiStyle, tooltip: hdmiTooltip)
+            indicator(symbol: powerSymbol, style: powerStyle, tooltip: powerTooltip)
+            indicator(symbol: hdmiSymbol, style: hdmiStyle, tooltip: hdmiTooltip)
         }
         .font(.callout)
     }
 
     private func indicator(
         symbol: String,
-        text: String,
         style: AnyShapeStyle,
         tooltip: String
     ) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol)
-                .foregroundStyle(style)
-            Text(text)
-        }
-        .help(tooltip)
-        .accessibilityLabel(tooltip)
+        Image(systemName: symbol)
+            .foregroundStyle(style)
+            .help(tooltip)
+            .accessibilityLabel(tooltip)
     }
 
     private var powerSymbol: String {

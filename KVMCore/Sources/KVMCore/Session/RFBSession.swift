@@ -20,7 +20,7 @@ public final class RFBSession: KVMSession {
 
     /// The device's mode; `profile` is what the connection runs, which Automatic's
     /// fallback swaps for Standard.
-    private let baseProfile: RFBSessionProfile
+    private var baseProfile: RFBSessionProfile
     private var profile: RFBSessionProfile
     /// Shared by every viewer, so a fallback holds across windows and reconnects.
     private static var automaticModeMemory = RFBAutomaticModeMemory()
@@ -163,6 +163,16 @@ public final class RFBSession: KVMSession {
     /// Whether this session can bring sound: High Performance's, chosen or Automatic's.
     public var carriesSound: Bool { baseProfile.usesAppleHighPerformance }
 
+    /// The Apple mode the connection runs, which Automatic settles for itself.
+    public var runningAppleMode: Device.AppleScreenSharingMode {
+        profile.usesAppleHighPerformance ? .highPerformance : .standard
+    }
+
+    /// Takes effect on the next `connect`.
+    public func setAppleMode(_ mode: Device.AppleScreenSharingMode) {
+        baseProfile = .apple(mode)
+    }
+
     public func setSoundMuted(_ muted: Bool) {
         soundMuted = muted
         guard let client else { return }
@@ -170,9 +180,10 @@ public final class RFBSession: KVMSession {
     }
 
     public func setWindowSize(_ size: CGSize, scale: CGFloat) {
-        guard baseProfile.usesAppleHighPerformance else { return }
+        // Kept in Standard too: the viewer can switch to High Performance without a resize.
         windowSize = (size, scale)
         windowSizeTask?.cancel()
+        guard baseProfile.usesAppleHighPerformance else { return }
         windowSizeTask = Task { [weak self] in
             guard (try? await Task.sleep(for: Self.windowSizeSettleDelay)) != nil,
                   let client = self?.client else { return }
