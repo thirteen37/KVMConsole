@@ -12,9 +12,11 @@ struct ViewerHostView: View {
     var body: some View {
         Group {
             if let deviceID, let device = devicesStore.device(id: deviceID) {
-                ViewerView(device: device) { id in
-                    devicesStore.markConnected(id)
-                }
+                ViewerView(
+                    device: device,
+                    onConnected: { devicesStore.markConnected($0) },
+                    onAppleModeChange: { devicesStore.setAppleScreenSharingMode($1, for: $0) }
+                )
                     .navigationTitle(device.name)
                     .navigationSubtitle(device.host)
             } else {
@@ -45,8 +47,16 @@ struct ViewerView: View {
     /// Off until the remembered frame is back, and in full screen, whose frame isn't the window's.
     @State private var remembersWindowFrame = false
 
-    init(device: Device, onConnected: ((Device.ID) -> Void)? = nil) {
-        _model = StateObject(wrappedValue: ViewerViewModel(device: device, onConnected: onConnected))
+    init(
+        device: Device,
+        onConnected: ((Device.ID) -> Void)? = nil,
+        onAppleModeChange: ((Device.ID, Device.AppleScreenSharingMode) -> Void)? = nil
+    ) {
+        _model = StateObject(wrappedValue: ViewerViewModel(
+            device: device,
+            onConnected: onConnected,
+            onAppleModeChange: onAppleModeChange
+        ))
     }
 
     var body: some View {
@@ -255,16 +265,17 @@ struct ViewerView: View {
                     )
                 }
 
-                Label(model.state.displayText, systemImage: connectionSymbol)
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(statusColor)
-                    .help(model.state.displayText)
-
-                if let stats = model.streamStats {
+                // The figures say it is streaming; the state shows only without them.
+                if model.state == .streaming, let stats = model.streamStats {
                     Text(stats.summary)
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help("Frame rate · bitrate · round trip to the device")
+                } else {
+                    Label(model.state.displayText, systemImage: connectionSymbol)
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(statusColor)
+                        .help(model.state.displayText)
                 }
             }
             .padding(.horizontal, 12)
@@ -282,10 +293,14 @@ struct ViewerView: View {
                     Button("Reset") { model.resetPower() }
                     Button("Long Press Power") { model.longPressPower() }
                 } label: {
-                    Label("Power", systemImage: "power")
+                    HostPowerLabel(status: model.hostStatus, isActive: model.state == .streaming)
                 }
                 .disabled(model.powerControl == nil)
-                .help("ATX power")
+                .help(model.hostStatus.powerDescription)
+            }
+
+            if model.supportsAppleModes {
+                AppleModeMenu(model: model)
             }
 
             Button {

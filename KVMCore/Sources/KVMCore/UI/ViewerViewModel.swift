@@ -58,6 +58,7 @@ public final class ViewerViewModel: ObservableObject {
         }
     }
     private let onConnected: ((Device.ID) -> Void)?
+    private let onAppleModeChange: ((Device.ID, Device.AppleScreenSharingMode) -> Void)?
     private var bannerTask: Task<Void, Never>?
     /// App Nap throttles an unwatched app's sockets and timers until its streams freeze.
     private var appNapActivity: NSObjectProtocol?
@@ -69,7 +70,8 @@ public final class ViewerViewModel: ObservableObject {
         passwordStore: PasswordStore = KeychainPasswordStore(),
         viewerStates: ViewerStateStore = ViewerStateStore(),
         session injectedSession: (any KVMSession)? = nil,
-        onConnected: ((Device.ID) -> Void)? = nil
+        onConnected: ((Device.ID) -> Void)? = nil,
+        onAppleModeChange: ((Device.ID, Device.AppleScreenSharingMode) -> Void)? = nil
     ) {
         let renderCoordinator = SampleBufferRenderCoordinator()
         let viewerState = viewerStates.state(for: device.id)
@@ -83,6 +85,7 @@ public final class ViewerViewModel: ObservableObject {
         _showsLocalCursor = Published(initialValue: viewerState.showsLocalCursor ?? true)
         _isSoundMuted = Published(initialValue: viewerState.isSoundMuted ?? false)
         self.onConnected = onConnected
+        self.onAppleModeChange = onAppleModeChange
         self.renderCoordinator = renderCoordinator
         self.session = injectedSession ?? KVMSessionFactory.make(
             for: device,
@@ -158,6 +161,30 @@ public final class ViewerViewModel: ObservableObject {
     public var powerControl: KVMPowerControl? { session.powerControl }
     public var supportsPowerControl: Bool { device.kvmType == .comet }
     public var supportsHostStatus: Bool { device.kvmType == .comet }
+
+    public var supportsAppleModes: Bool { device.kvmType == .appleScreenSharing }
+
+    /// The mode to show: the one running while streaming, so Automatic says which it settled
+    /// on, and the device's choice otherwise.
+    public var displayedAppleMode: Device.AppleScreenSharingMode {
+        guard state == .streaming, let session = session as? RFBSession else {
+            return device.appleScreenSharingMode
+        }
+        return session.runningAppleMode
+    }
+
+    /// The device's mode, saved with it. A live session, or one that failed, reconnects in
+    /// the new mode; a disconnected one stays so.
+    public var appleMode: Device.AppleScreenSharingMode {
+        get { device.appleScreenSharingMode }
+        set {
+            guard newValue != device.appleScreenSharingMode else { return }
+            (session as? RFBSession)?.setAppleMode(newValue)
+            device.appleScreenSharingMode = newValue
+            onAppleModeChange?(device.id, newValue)
+            if isStreaming || state.errorMessage != nil { reconnect() }
+        }
+    }
 
     public func reconnect() {
         guard device.kvmType.requiresPasswordAuthentication else {

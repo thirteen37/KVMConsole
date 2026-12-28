@@ -30,6 +30,19 @@ final class SavedDevicesStoreTests: XCTestCase {
         XCTAssertEqual(store.devices.first?.name, "Workshop")
     }
 
+    func test_appleModePersists() {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let device = makeDevice(name: "Lab")
+        let store = SavedDevicesStore(storeURL: fixture.storeURL, passwordStore: InMemoryPasswordStore())
+        store.add(device)
+
+        store.setAppleScreenSharingMode(.standard, for: device.id)
+
+        let reloaded = SavedDevicesStore(storeURL: fixture.storeURL, passwordStore: InMemoryPasswordStore())
+        XCTAssertEqual(reloaded.device(id: device.id)?.appleScreenSharingMode, .standard)
+    }
+
     func test_deleteRemovesDeviceAndKeychainPassword() throws {
         let fixture = makeFixture()
         defer { fixture.cleanup() }

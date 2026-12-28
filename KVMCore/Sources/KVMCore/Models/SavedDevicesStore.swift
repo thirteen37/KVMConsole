@@ -57,6 +57,12 @@ public final class SavedDevicesStore: ObservableObject {
         persist()
     }
 
+    public func setAppleScreenSharingMode(_ mode: Device.AppleScreenSharingMode, for id: Device.ID) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[index].appleScreenSharingMode = mode
+        persist()
+    }
+
     public func delete(_ device: Device) {
         guard let index = devices.firstIndex(where: { $0.id == device.id }) else { return }
         devices.remove(at: index)

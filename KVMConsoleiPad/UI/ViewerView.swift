@@ -8,9 +8,11 @@ struct ViewerHostView: View {
     var body: some View {
         Group {
             if let deviceID, let device = devicesStore.device(id: deviceID) {
-                ViewerView(device: device) { id in
-                    devicesStore.markConnected(id)
-                }
+                ViewerView(
+                    device: device,
+                    onConnected: { devicesStore.markConnected($0) },
+                    onAppleModeChange: { devicesStore.setAppleScreenSharingMode($1, for: $0) }
+                )
             } else {
                 missingDevice
             }
@@ -43,8 +45,16 @@ struct ViewerView: View {
     // so we auto-resume on return without reviving a manually-disconnected session.
     @State private var pausedForBackground = false
 
-    init(device: Device, onConnected: ((Device.ID) -> Void)? = nil) {
-        _model = StateObject(wrappedValue: ViewerViewModel(device: device, onConnected: onConnected))
+    init(
+        device: Device,
+        onConnected: ((Device.ID) -> Void)? = nil,
+        onAppleModeChange: ((Device.ID, Device.AppleScreenSharingMode) -> Void)? = nil
+    ) {
+        _model = StateObject(wrappedValue: ViewerViewModel(
+            device: device,
+            onConnected: onConnected,
+            onAppleModeChange: onAppleModeChange
+        ))
     }
 
     var body: some View {
@@ -283,18 +293,19 @@ struct ViewerView: View {
                     )
                 }
 
-                HStack(spacing: 4) {
-                    Image(systemName: connectionSymbol)
-                        .foregroundStyle(statusColor)
-                    Text(model.state.displayText)
-                        .font(.callout)
-                }
-
-                if let stats = model.streamStats {
+                // The figures say it is streaming; the state shows only without them.
+                if model.state == .streaming, let stats = model.streamStats {
                     Text(stats.summary)
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help("Frame rate · bitrate · round trip to the device")
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: connectionSymbol)
+                            .foregroundStyle(statusColor)
+                        Text(model.state.displayText)
+                            .font(.callout)
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -305,10 +316,14 @@ struct ViewerView: View {
                 Menu {
                     powerButtons
                 } label: {
-                    Label("Power", systemImage: "power")
+                    HostPowerLabel(status: model.hostStatus, isActive: model.state == .streaming)
                 }
                 .disabled(model.powerControl == nil)
-                .help("ATX power")
+                .help(model.hostStatus.powerDescription)
+            }
+
+            if model.supportsAppleModes {
+                AppleModeMenu(model: model)
             }
 
             Button {
@@ -360,7 +375,7 @@ struct ViewerView: View {
         if model.supportsHostStatus, model.state == .streaming {
             let host = HostStatusIndicators(status: model.hostStatus, isActive: true)
             Section {
-                Text(host.powerTooltip)
+                Text(model.hostStatus.powerDescription)
                 Text(host.hdmiTooltip)
             }
         }
@@ -389,6 +404,11 @@ struct ViewerView: View {
                 Label("Power", systemImage: "power")
             }
             .disabled(model.powerControl == nil)
+        }
+
+        if model.supportsAppleModes {
+            AppleModePicker(model: model)
+                .pickerStyle(.menu)
         }
 
         Button {
