@@ -555,7 +555,7 @@ struct ViewerView: View {
         coordinator = nil
         model.isFullscreen = false
         // Closing a full-screen window can also end full screen; that one should reopen in it.
-        DispatchQueue.main.async { [weak window] in
+        DispatchQueue.main.async {
             if window?.isVisible == true { model.reopensInFullscreen = false }
         }
         remembersWindowFrame = true
