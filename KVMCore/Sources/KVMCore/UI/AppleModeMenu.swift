@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A viewer's Apple Screen Sharing mode for the toolbar: shows the mode running, and changes it.
+/// A viewer's Apple Screen Sharing mode for the toolbar: an icon for the mode running, and a
+/// menu that names the modes beside their icons.
 public struct AppleModeMenu: View {
     @ObservedObject private var model: ViewerViewModel
 
@@ -13,7 +14,8 @@ public struct AppleModeMenu: View {
             AppleModePicker(model: model)
                 .pickerStyle(.inline)
         } label: {
-            Text(model.displayedAppleMode.displayName)
+            Label(model.displayedAppleMode.displayName, systemImage: model.displayedAppleMode.symbol)
+                .labelStyle(.iconOnly)
         }
         .help(help)
         .accessibilityLabel("Mode: \(model.displayedAppleMode.displayName)")
@@ -37,8 +39,18 @@ public struct AppleModePicker: View {
     public var body: some View {
         Picker("Mode", selection: $model.appleMode) {
             ForEach(Device.AppleScreenSharingMode.allCases, id: \.self) { mode in
-                Text(mode.displayName).tag(mode)
+                Label(mode.displayName, systemImage: mode.symbol).tag(mode)
             }
+        }
+    }
+}
+
+extension Device.AppleScreenSharingMode {
+    var symbol: String {
+        switch self {
+        case .automatic: return "wand.and.stars"
+        case .highPerformance: return "bolt.fill"
+        case .standard: return "display"
         }
     }
 }
