@@ -10,19 +10,20 @@ struct VirtualKeyTap: Equatable {
 
 struct KeyboardCaptureView: UIViewRepresentable {
     let isEnabled: Bool
-    let keyboardFocusToken: Int
     let showsSoftwareKeyboard: Bool
     let extraModifierByte: UInt8
     let pendingVirtualKey: VirtualKeyTap?
     let onKeyboardReport: @MainActor (HIDKeyboardReport) -> Void
     let onKeyboardRelease: @MainActor (HIDKeyboardReport) -> Void
     let onMomentaryModifiersConsumed: @MainActor () -> Void
+    let onSoftwareKeyboardDismissed: @MainActor () -> Void
 
     func makeUIView(context: Context) -> KeyboardCaptureUIView {
         let view = KeyboardCaptureUIView()
         view.onKeyboardReport = onKeyboardReport
         view.onKeyboardRelease = onKeyboardRelease
         view.onMomentaryModifiersConsumed = onMomentaryModifiersConsumed
+        view.onSoftwareKeyboardDismissed = onSoftwareKeyboardDismissed
         view.isCaptureEnabled = isEnabled
         view.showsSoftwareKeyboard = showsSoftwareKeyboard
         view.extraModifierByte = extraModifierByte
@@ -33,13 +34,11 @@ struct KeyboardCaptureView: UIViewRepresentable {
         uiView.onKeyboardReport = onKeyboardReport
         uiView.onKeyboardRelease = onKeyboardRelease
         uiView.onMomentaryModifiersConsumed = onMomentaryModifiersConsumed
+        uiView.onSoftwareKeyboardDismissed = onSoftwareKeyboardDismissed
         uiView.isCaptureEnabled = isEnabled
         uiView.showsSoftwareKeyboard = showsSoftwareKeyboard
         uiView.extraModifierByte = extraModifierByte
-        if context.coordinator.lastKeyboardFocusToken != keyboardFocusToken {
-            context.coordinator.lastKeyboardFocusToken = keyboardFocusToken
-            uiView.becomeFirstResponder()
-        } else if isEnabled, !uiView.isFirstResponder {
+        if isEnabled, !uiView.isFirstResponder {
             uiView.becomeFirstResponder()
         }
         if let pending = pendingVirtualKey, context.coordinator.lastVirtualKeyID != pending.id {
@@ -53,7 +52,6 @@ struct KeyboardCaptureView: UIViewRepresentable {
     }
 
     final class Coordinator {
-        var lastKeyboardFocusToken = 0
         var lastVirtualKeyID: UUID?
     }
 }
@@ -67,17 +65,21 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
         }
     }
     /// Off, the view stays first responder, so hardware keys still arrive, with an empty
-    /// input view in the on-screen keyboard's place. An iPhone's keyboard has no key to
-    /// dismiss it, and covers much of the remote screen.
-    var showsSoftwareKeyboard = true {
+    /// input view in the on-screen keyboard's place.
+    var showsSoftwareKeyboard = false {
         didSet {
-            if showsSoftwareKeyboard != oldValue { reloadInputViews() }
+            guard showsSoftwareKeyboard != oldValue else { return }
+            // Deferred: this is set from `updateUIView`, and the keyboard's animation
+            // re-enters SwiftUI's update, which then never finishes.
+            DispatchQueue.main.async { [weak self] in self?.reloadInputViews() }
         }
     }
     var extraModifierByte: UInt8 = 0
     var onKeyboardReport: (@MainActor (HIDKeyboardReport) -> Void)?
     var onKeyboardRelease: (@MainActor (HIDKeyboardReport) -> Void)?
     var onMomentaryModifiersConsumed: (@MainActor () -> Void)?
+    /// The keyboard went away by its own means, such as the dismiss key on an iPad.
+    var onSoftwareKeyboardDismissed: (@MainActor () -> Void)?
 
     // Text goes to the host key by key, so the keyboard must not alter it.
     var autocapitalizationType: UITextAutocapitalizationType = .none
@@ -97,6 +99,15 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        // An iPad would otherwise add its own row of undo and paste buttons, which do nothing here.
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardDidHide),
+            name: UIResponder.keyboardDidHideNotification,
+            object: nil
+        )
     }
 
     required init?(coder: NSCoder) {
@@ -108,6 +119,30 @@ final class KeyboardCaptureUIView: UIView, UIKeyInput {
         if window != nil, isCaptureEnabled {
             becomeFirstResponder()
         }
+    }
+
+    /// The keyboard can also leave while this view stays first responder.
+    @objc private func keyboardDidHide(_ notification: Notification) {
+        guard
+            showsSoftwareKeyboard, isFirstResponder,
+            let screen = window?.screen,
+            let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
+            // An iPad also sends this when its keyboard is undocked but still on screen.
+            endFrame.minY >= screen.bounds.maxY,
+            // The empty input view leaving sends this too, with no height.
+            endFrame.height > 0
+        else { return }
+        onSoftwareKeyboardDismissed?()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let wasShowingKeyboard = isFirstResponder && showsSoftwareKeyboard
+        let resigned = super.resignFirstResponder()
+        if resigned, wasShowingKeyboard {
+            // Deferred: this can run inside a SwiftUI update, which must not change state.
+            Task { @MainActor [weak self] in self?.onSoftwareKeyboardDismissed?() }
+        }
+        return resigned
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

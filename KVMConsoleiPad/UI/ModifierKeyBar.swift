@@ -31,93 +31,186 @@ struct ModifierKeyState: Equatable {
     }
 }
 
+/// The keys an on-screen keyboard lacks, in a row above it: the command keys, a scrolling
+/// row of the other modifiers, then the arrow pad and the key that hides the keyboard.
+/// With the keyboard hidden, `ShowKeyboardButton` takes its place.
 struct ModifierKeyBar: View {
-    @Binding var state: ModifierKeyState
-    /// An iPhone's on-screen keyboard has no arrow keys.
-    var showsArrowKeys = false
-    let onAction: (UInt8, UInt8) -> Void
+    static let height: CGFloat = 48
+    static let keyWidth: CGFloat = 40
 
-    private let keys: [(title: String, bit: UInt8)] = [
-        ("Ctrl", HIDModifierBit.leftControl.rawValue),
-        ("Alt", HIDModifierBit.leftAlt.rawValue),
-        ("Cmd", HIDModifierBit.leftGUI.rawValue),
-        ("Shift", HIDModifierBit.leftShift.rawValue),
-        ("Win", HIDModifierBit.rightGUI.rawValue)
-    ]
+    @Binding var state: ModifierKeyState
+    /// Sends one key press: its HID usage and the modifiers held with it.
+    let onAction: (UInt8, UInt8) -> Void
+    let onHideKeyboard: () -> Void
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            keyRow
-            ScrollView(.horizontal) { keyRow }
-                .scrollIndicators(.hidden)
-        }
-        .padding(8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var keyRow: some View {
         HStack(spacing: 8) {
-            ForEach(keys, id: \.title) { key in
-                ModifierButton(title: key.title, bit: key.bit, state: $state)
+            HStack(spacing: 0) {
+                ModifierButton(title: "Command", symbol: "command", bit: .leftGUI, state: $state)
+                ModifierButton(title: "Windows", symbol: "square.grid.2x2", bit: .rightGUI, state: $state)
             }
-            actionButton("Esc", usage: 0x29)
-            actionButton("Tab", usage: 0x2B)
-            if showsArrowKeys {
-                arrowButton("Left", symbol: "arrow.left", usage: 0x50)
-                arrowButton("Up", symbol: "arrow.up", usage: 0x52)
-                arrowButton("Down", symbol: "arrow.down", usage: 0x51)
-                arrowButton("Right", symbol: "arrow.right", usage: 0x4F)
+            .keyGroup()
+
+            ViewThatFits(in: .horizontal) {
+                middleKeys.keyGroup()
+                ScrollingKeyGroup { middleKeys }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 0) {
+                ArrowPad(state: $state, onAction: onAction)
+                Button(action: onHideKeyboard) {
+                    KeySymbol(name: "keyboard.chevron.compact.down")
+                }
+                .accessibilityLabel("Hide Keyboard")
+            }
+            .keyGroup()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var middleKeys: some View {
+        HStack(spacing: 0) {
+            actionButton("Escape", symbol: "escape", usage: 0x29)
+            ModifierButton(title: "Control", symbol: "control", bit: .leftControl, state: $state)
+            ModifierButton(title: "Option or Alt", symbol: "option", bit: .leftAlt, state: $state)
+            ModifierButton(title: "Shift", symbol: "shift", bit: .leftShift, state: $state)
+            actionButton("Tab", symbol: "arrow.right.to.line", usage: 0x2B)
         }
     }
 
-    private func arrowButton(_ title: String, symbol: String, usage: UInt8) -> some View {
+    private func actionButton(_ title: String, symbol: String, usage: UInt8) -> some View {
         Button {
             onAction(usage, state.activeModifierByte)
             state.consumeMomentary()
         } label: {
-            Label(title, systemImage: symbol)
-                .labelStyle(.iconOnly)
+            KeySymbol(name: symbol)
         }
-        .buttonStyle(.bordered)
+        .accessibilityLabel(title)
+    }
+}
+
+/// What is left of the bar while the keyboard is hidden.
+struct ShowKeyboardButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            KeySymbol(name: "keyboard")
+        }
+        .buttonStyle(.plain)
+        .keyGroup()
+        .accessibilityLabel("Show Keyboard")
+    }
+}
+
+private struct KeySymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 20))
+            .frame(width: ModifierKeyBar.keyWidth, height: ModifierKeyBar.height)
+            .contentShape(.rect)
+    }
+}
+
+private extension View {
+    func keyGroup() -> some View {
+        padding(.horizontal, 4)
+            .glassEffect(.regular, in: .capsule)
+    }
+}
+
+/// A key group too wide for its space. The keys fade out at an end that has more to show.
+private struct ScrollingKeyGroup<Keys: View>: View {
+    @ViewBuilder let keys: Keys
+    @State private var hiddenEnds = HiddenEnds()
+
+    private struct HiddenEnds: Equatable {
+        var leading = false
+        var trailing = false
     }
 
-    private func actionButton(_ title: String, usage: UInt8) -> some View {
-        Button(title) {
-            onAction(usage, state.activeModifierByte)
-            state.consumeMomentary()
+    var body: some View {
+        ScrollView(.horizontal) {
+            keys.padding(.horizontal, 4)
         }
-        .buttonStyle(.bordered)
+        .scrollIndicators(.hidden)
+        .frame(height: ModifierKeyBar.height)
+        .onScrollGeometryChange(for: HiddenEnds.self) { geometry in
+            HiddenEnds(
+                leading: geometry.visibleRect.minX > 1,
+                trailing: geometry.visibleRect.maxX < geometry.contentSize.width - 1
+            )
+        } action: { _, ends in
+            hiddenEnds = ends
+        }
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.black.opacity(hiddenEnds.leading ? 0 : 1), .black],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 32)
+                Color.black
+                LinearGradient(
+                    colors: [.black, .black.opacity(hiddenEnds.trailing ? 0 : 1)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 32)
+            }
+        }
+        .clipShape(.capsule)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 
 private struct ModifierButton: View {
     let title: String
-    let bit: UInt8
+    let symbol: String
+    let bit: HIDModifierBit
     @Binding var state: ModifierKeyState
     // Long-press fires while the finger is still down; the Button's tap fires on release.
     // Suppress that trailing tap so a long-press only toggles the lock, not the momentary bit.
     @State private var suppressNextTap = false
 
     var body: some View {
-        let isActive = state.activeModifierByte & bit == bit
-        let isLocked = state.lockedBits & bit == bit
+        let isActive = state.activeModifierByte & bit.rawValue != 0
+        let isLocked = state.lockedBits & bit.rawValue != 0
         Button {
             if suppressNextTap {
                 suppressNextTap = false
             } else {
-                state.toggleMomentary(bit)
+                state.toggleMomentary(bit.rawValue)
             }
         } label: {
-            Text(isLocked ? "\(title) lock" : title)
-                .font(.callout.weight(.semibold))
-                .frame(minWidth: 48)
+            KeySymbol(name: symbol)
+                .background {
+                    if isActive {
+                        Circle().fill(Color.accentColor)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if isLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9))
+                            .padding(3)
+                            .background(.black, in: .circle)
+                            .padding(.top, 2)
+                    }
+                }
         }
-        .buttonStyle(.borderedProminent)
-        .tint(isActive ? .accentColor : .secondary)
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.35).onEnded { _ in
-            state.toggleLocked(bit)
+            state.toggleLocked(bit.rawValue)
             suppressNextTap = true
         })
+        .accessibilityLabel(title)
+        .accessibilityValue(isLocked ? "Locked" : (isActive ? "On" : "Off"))
+        .accessibilityAction(named: isLocked ? "Unlock" : "Lock") {
+            state.toggleLocked(bit.rawValue)
+        }
     }
 }
