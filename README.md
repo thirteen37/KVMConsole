@@ -20,6 +20,7 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 - iPadOS support with better hardware keyboard, modifier-key, pointer, and scrolling behavior
 - iPhone support: the viewer fills the screen
 - On iPad and iPhone, a key bar above the on-screen keyboard with modifiers, Escape, Tab, and an arrow pad (flick for one arrow, hold to repeat); hiding the keyboard leaves a single button that brings it back
+- On iPad and iPhone, the viewer's toolbar hides while the remote screen is showing, leaving a small button that slides it back over the picture; touching the remote screen hides it again
 - Pinch-to-zoom on the remote video with a bottom-right minimap; pinching also pans (the grabbed video point follows the fingers), and the viewport follows the remote cursor toward the edges when zoomed in
 - Local cursor overlay for RFB sessions when the remote server does not include a cursor in the framebuffer
 - RFB frames are shown on the same video layer as H.264 and HEVC, so the GPU does the colour conversion and the CPU stays free for decoding

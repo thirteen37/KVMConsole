@@ -85,6 +85,14 @@ final class KVMConsoleiPadTests: XCTestCase {
         }
     }
 
+    // MARK: Toolbar
+
+    func test_toolbarIsOutOfTheWayOnlyWhileThereIsAPicture() {
+        XCTAssertFalse(ViewerToolbarPolicy.isShown(hasPicture: true, isRequested: false))
+        XCTAssertTrue(ViewerToolbarPolicy.isShown(hasPicture: true, isRequested: true))
+        XCTAssertTrue(ViewerToolbarPolicy.isShown(hasPicture: false, isRequested: false))
+    }
+
     // MARK: Arrow pad
 
     func test_arrowPadPicksTheDominantDirectionOutsideTheDeadZone() {

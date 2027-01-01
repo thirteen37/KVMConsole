@@ -40,6 +40,8 @@ struct ViewerView: View {
     @Environment(\.displayScale) private var displayScale
     @State private var modifierState = ModifierKeyState()
     @State private var showsKeyboard = false
+    @State private var isToolbarRequested = false
+    @Environment(\.viewerTopInset) private var topInset
     @State private var pendingVirtualKey: VirtualKeyTap?
     // True only while a stream was paused because THIS window went to the background,
     // so we auto-resume on return without reviving a manually-disconnected session.
@@ -59,8 +61,12 @@ struct ViewerView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
+            // The toolbar slides over the picture instead of resizing it: High Performance's
+            // display follows an iPad window's size, and each change stops its stream.
             videoArea
                 .animation(.easeInOut(duration: 0.2), value: model.isReconnecting)
+                .padding(.top, topInset)
+                .ignoresSafeArea(.container, edges: .top)
 
             if model.passwordPrompt != nil {
                 passwordPromptOverlay
@@ -73,9 +79,21 @@ struct ViewerView: View {
             keyboardBar
                 .padding(Self.keyboardBarInset)
                 .animation(.easeInOut(duration: 0.2), value: keyboardBarMode)
+
+            if !showsToolbar {
+                ShowToolbarButton { setToolbarRequested(true) }
+                    .padding(ShowToolbarButton.inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: ShowToolbarButton.alignment)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.2), value: showsToolbar)
         .background(Color.black)
-        // The bar has no background of its own, so light mode's black title would vanish.
+        .toolbarVisibility(showsToolbar ? .visible : .hidden, for: .navigationBar)
+        // It lies over the picture, which can be any colour.
+        .toolbarBackground(.black.opacity(0.75), for: .navigationBar)
+        .toolbarBackgroundVisibility(hasPicture ? .visible : .automatic, for: .navigationBar)
+        // White title and buttons, which show on black and on the bar's dark background.
         .preferredColorScheme(.dark)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -91,6 +109,10 @@ struct ViewerView: View {
         .onChange(of: keyboardBarMode) { _, mode in
             // A modifier still locked would go on applying with no key left to show or unlock it.
             if mode != .keys { modifierState = ModifierKeyState() }
+        }
+        .onChange(of: hasPicture) { _, hasPicture in
+            // The next connection starts with the toolbar out of the way again.
+            if !hasPicture { isToolbarRequested = false }
         }
         .onDisappear {
             model.disconnect()
@@ -120,6 +142,18 @@ struct ViewerView: View {
     /// High Performance's display on an iPhone, either way up: an ordinary Mac desktop, as
     /// one of the phone's own size and shape shows too little, too large.
     private static let phoneDesktopSize = CGSize(width: 1600, height: 1000)
+
+    private var hasPicture: Bool {
+        model.isStreaming || model.isReconnecting
+    }
+
+    private var showsToolbar: Bool {
+        ViewerToolbarPolicy.isShown(hasPicture: hasPicture, isRequested: isToolbarRequested)
+    }
+
+    private func setToolbarRequested(_ isRequested: Bool) {
+        withAnimation(.easeInOut(duration: 0.2)) { isToolbarRequested = isRequested }
+    }
 
     private var canSendKeys: Bool {
         model.isStreaming && model.isKeyboardCaptureEnabled
@@ -189,7 +223,10 @@ struct ViewerView: View {
                 videoSize: model.videoSize,
                 zoom: model.zoom,
                 onMouseReport: { report in model.sendMouseReport(report) },
-                onMouseRelease: { report in model.sendInputRelease(mouse: report) }
+                onMouseRelease: { report in model.sendInputRelease(mouse: report) },
+                onTouchDown: {
+                    if isToolbarRequested { setToolbarRequested(false) }
+                }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -219,6 +256,7 @@ struct ViewerView: View {
                 MinimapVideoRenderView(renderCoordinator: model.renderCoordinator)
             }
                 .padding(12)
+                .padding(.top, minimapTopClearance)
                 .padding(.bottom, minimapBottomClearance)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: DeviceIdiom.isPhone ? .topTrailing : .bottomTrailing)
                 .allowsHitTesting(false)
@@ -228,6 +266,11 @@ struct ViewerView: View {
     /// Keeps an iPad's minimap above the bar in the same corner; an iPhone's is at the top.
     private var minimapBottomClearance: CGFloat {
         DeviceIdiom.isPhone || keyboardBarMode == .hidden ? 0 : ModifierKeyBar.height + Self.keyboardBarInset
+    }
+
+    /// Keeps an iPhone's minimap below the toolbar's button in the same corner.
+    private var minimapTopClearance: CGFloat {
+        DeviceIdiom.isPhone ? ShowToolbarButton.size.height + ShowToolbarButton.inset : 0
     }
 
     private var showsLocalCursor: Bool {
@@ -352,6 +395,11 @@ struct ViewerView: View {
             .help(model.isStreaming
                   ? "Disconnect from \(model.device.host)"
                   : "Reconnect to \(model.device.host)")
+
+            if hasPicture {
+                hideToolbarButton
+                    .labelStyle(.iconOnly)
+            }
         }
     }
 
@@ -430,6 +478,19 @@ struct ViewerView: View {
                 model.isStreaming ? "Disconnect" : "Reconnect",
                 systemImage: model.isStreaming ? "xmark.circle" : "arrow.clockwise"
             )
+        }
+
+        if hasPicture {
+            hideToolbarButton
+        }
+    }
+
+    /// Touching the picture hides the toolbar too, but also clicks there.
+    private var hideToolbarButton: some View {
+        Button {
+            setToolbarRequested(false)
+        } label: {
+            Label("Hide Toolbar", systemImage: "chevron.up")
         }
     }
 

@@ -9,11 +9,14 @@ struct PointerCaptureView: UIViewRepresentable {
     let zoom: ViewerZoomState
     let onMouseReport: @MainActor (HIDMouseAbsoluteReport) -> Void
     let onMouseRelease: @MainActor (HIDMouseAbsoluteReport) -> Void
+    /// A finger or a pointer button went down here, whether or not the mouse is forwarded.
+    let onTouchDown: @MainActor () -> Void
 
     func makeUIView(context: Context) -> PointerCaptureUIView {
         let view = PointerCaptureUIView()
         view.onMouseReport = onMouseReport
         view.onMouseRelease = onMouseRelease
+        view.onTouchDown = onTouchDown
         view.isCaptureEnabled = isEnabled
         view.isScrollInverted = isScrollInverted
         view.videoSize = videoSize
@@ -24,6 +27,7 @@ struct PointerCaptureView: UIViewRepresentable {
     func updateUIView(_ uiView: PointerCaptureUIView, context: Context) {
         uiView.onMouseReport = onMouseReport
         uiView.onMouseRelease = onMouseRelease
+        uiView.onTouchDown = onTouchDown
         uiView.isCaptureEnabled = isEnabled
         uiView.isScrollInverted = isScrollInverted
         uiView.videoSize = videoSize
@@ -44,6 +48,7 @@ final class PointerCaptureUIView: UIView, UIGestureRecognizerDelegate {
     var zoom: ViewerZoomState?
     var onMouseReport: (@MainActor (HIDMouseAbsoluteReport) -> Void)?
     var onMouseRelease: (@MainActor (HIDMouseAbsoluteReport) -> Void)?
+    var onTouchDown: (@MainActor () -> Void)?
 
     private let mouseReportBuilder = HIDMouseAbsoluteReportBuilder()
     private var scrollAccumulator = MouseScrollAccumulator()
@@ -99,6 +104,11 @@ final class PointerCaptureUIView: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        onTouchDown?()
     }
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
