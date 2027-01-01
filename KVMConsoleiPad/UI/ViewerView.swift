@@ -117,6 +117,10 @@ struct ViewerView: View {
 
     private static let keyboardBarInset: CGFloat = 8
 
+    /// High Performance's display on an iPhone, either way up: an ordinary Mac desktop, as
+    /// one of the phone's own size and shape shows too little, too large.
+    private static let phoneDesktopSize = CGSize(width: 1600, height: 1000)
+
     private var canSendKeys: Bool {
         model.isStreaming && model.isKeyboardCaptureEnabled
     }
@@ -166,11 +170,11 @@ struct ViewerView: View {
                 Color.clear
                     .ignoresSafeArea(.keyboard)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                        // A desktop of an iPhone's own size is too small to work in. At 3
-                        // times, a pixel of the Mac's is about one of the iPhone's.
-                        model.setWindowSize(
-                            size, scale: displayScale, enlargement: DeviceIdiom.isPhone ? 3 : 1
-                        )
+                        if DeviceIdiom.isPhone {
+                            model.setWindowSize(Self.phoneDesktopSize, scale: displayScale)
+                        } else {
+                            model.setWindowSize(size, scale: displayScale)
+                        }
                     }
             }
 

@@ -765,10 +765,10 @@ public actor RFBClient {
     }
 
     /// The viewer's window, in points on a screen of `scale`: High Performance sizes its
-    /// virtual display to it, `enlargement` times over.
-    public func setWindowSize(_ window: CGSize, scale: CGFloat, enlargement: CGFloat = 1) async {
+    /// virtual display to it.
+    public func setWindowSize(_ window: CGSize, scale: CGFloat) async {
         guard window.width > 0, window.height > 0 else { return }
-        wantedDisplay = RFBAppleMedia.virtualDisplaySize(window: window, scale: scale, enlargement: enlargement)
+        wantedDisplay = RFBAppleMedia.virtualDisplaySize(window: window, scale: scale)
         do {
             try await resizeVirtualDisplayIfDue()
         } catch {

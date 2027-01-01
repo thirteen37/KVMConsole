@@ -159,19 +159,6 @@ final class RFBAppleMediaTests: XCTestCase {
         XCTAssertEqual(large.points.height, 1062)
     }
 
-    /// An iPhone gets a desktop of three times its size, in its own shape.
-    func test_anEnlargedDisplayKeepsTheWindowsShape() {
-        func size(_ width: CGFloat, _ height: CGFloat) -> [Int] {
-            let size = RFBAppleMedia.virtualDisplaySize(
-                window: CGSize(width: width, height: height), scale: 3, enlargement: 3
-            )
-            return [size.points.width, size.points.height, size.pixels.width, size.pixels.height]
-        }
-        XCTAssertEqual(size(874, 330), [2622, 990, 2622, 990], "on its side")
-        XCTAssertEqual(size(402, 780), [1112, 2160, 1112, 2160], "upright, shrunk to the tallest display")
-        XCTAssertEqual(size(200, 300), [800, 1200, 800, 1200], "grown to the least width")
-    }
-
 }
 
 private extension Data {

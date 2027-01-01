@@ -273,8 +273,8 @@ public final class ViewerViewModel: ObservableObject {
     /// The video area's size, in points on a screen of `scale`.
     public var carriesSound: Bool { (session as? RFBSession)?.carriesSound ?? false }
 
-    public func setWindowSize(_ size: CGSize, scale: CGFloat, enlargement: CGFloat = 1) {
-        (session as? RFBSession)?.setWindowSize(size, scale: scale, enlargement: enlargement)
+    public func setWindowSize(_ size: CGSize, scale: CGFloat) {
+        (session as? RFBSession)?.setWindowSize(size, scale: scale)
     }
 
     public func sendInputRelease(mouse report: HIDMouseAbsoluteReport) {
