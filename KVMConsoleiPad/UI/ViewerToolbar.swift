@@ -16,10 +16,16 @@ struct ViewerNavigationStack<Content: View>: View {
     @ViewBuilder let content: Content
     @State private var topInset: CGFloat = 0
 
+    /// iOS takes taps along the screen's top edge for itself (measured: 12 points down never
+    /// arrive, 16 do). An iPhone in landscape has no safe area there to keep the picture clear.
+    private static var systemTapHeight: CGFloat { DeviceIdiom.isPhone ? 16 : 0 }
+
     var body: some View {
         NavigationStack { content }
             .environment(\.viewerTopInset, topInset)
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: {
+                topInset = max($0, Self.systemTapHeight)
+            }
     }
 }
 
