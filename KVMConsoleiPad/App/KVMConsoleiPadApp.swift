@@ -17,7 +17,7 @@ struct KVMConsoleiPadApp: App {
         // One Viewer window per Device.ID. Wrapped in its own NavigationStack so the
         // viewer's toolbar renders inside the new window rather than the Connections nav.
         WindowGroup("Viewer", id: "viewer", for: Device.ID.self) { $deviceID in
-            NavigationStack {
+            ViewerNavigationStack {
                 ViewerHostView(deviceID: deviceID)
             }
             .environmentObject(devicesStore)
@@ -38,7 +38,7 @@ private struct ConnectionsRootView: View {
             ConnectionManagerView(onConnect: supportsMultipleWindows ? nil : { viewedDevice = $0 })
         }
         .fullScreenCover(item: $viewedDevice) { device in
-            NavigationStack {
+            ViewerNavigationStack {
                 ViewerHostView(deviceID: device.id)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {

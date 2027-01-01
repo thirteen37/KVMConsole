@@ -36,7 +36,8 @@ struct GestureHarnessView: View {
                 videoSize: videoSize,
                 zoom: zoom,
                 onMouseReport: { report in record(report) },
-                onMouseRelease: { report in record(report) }
+                onMouseRelease: { report in record(report) },
+                onTouchDown: {}
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("pointerCapture")
