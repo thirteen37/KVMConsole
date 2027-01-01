@@ -49,6 +49,9 @@ public final class ViewerViewModel: ObservableObject {
     public let renderCoordinator: SampleBufferRenderCoordinator
     public let zoom = ViewerZoomState()
 
+    /// What High Performance's picture starts zoomed to. Its display is at least 800×600
+    /// points, about twice an iPhone's width, so unzoomed everything is half size there.
+    private let highPerformanceZoom: CGFloat
     private let session: any KVMSession
     private let passwordStore: PasswordStore
     private let viewerStates: ViewerStateStore
@@ -70,6 +73,7 @@ public final class ViewerViewModel: ObservableObject {
         passwordStore: PasswordStore = KeychainPasswordStore(),
         viewerStates: ViewerStateStore = ViewerStateStore(),
         session injectedSession: (any KVMSession)? = nil,
+        highPerformanceZoom: CGFloat = DeviceIdiom.isPhone ? 2 : 1,
         onConnected: ((Device.ID) -> Void)? = nil,
         onAppleModeChange: ((Device.ID, Device.AppleScreenSharingMode) -> Void)? = nil
     ) {
@@ -78,6 +82,7 @@ public final class ViewerViewModel: ObservableObject {
         _device = Published(initialValue: device)
         self.passwordStore = passwordStore
         self.viewerStates = viewerStates
+        self.highPerformanceZoom = highPerformanceZoom
         self.viewerState = viewerState
         _isKeyboardCaptureEnabled = Published(initialValue: viewerState.isKeyboardCaptureEnabled ?? true)
         _isMouseCaptureEnabled = Published(initialValue: viewerState.isMouseCaptureEnabled ?? true)
@@ -108,6 +113,9 @@ public final class ViewerViewModel: ObservableObject {
                 self.videoSize = videoSize
                 self.zoom.videoSize = videoSize
             }
+            // Automatic can change mode without a flush, so this follows the one running.
+            let mode = (self.session as? RFBSession)?.runningAppleMode
+            self.zoom.start(at: mode == .highPerformance ? self.highPerformanceZoom : 1)
         }
         session.onFlush = { [weak self] in
             self?.flushVideo()

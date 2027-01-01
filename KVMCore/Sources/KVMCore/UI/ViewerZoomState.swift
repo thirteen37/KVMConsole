@@ -13,13 +13,26 @@ public final class ViewerZoomState: ObservableObject {
     @Published public var videoSize: CGSize?
     @Published public var cursorNormalized: CGPoint?
 
+    /// The scale the picture showing started at.
+    private var startingScale: CGFloat = 1.0
+
     public init() {}
 
     public var isZoomed: Bool { scale > 1.0 + .ulpOfOne }
 
     public func reset() {
+        startingScale = 1.0
         scale = 1.0
         center = CGPoint(x: 0.5, y: 0.5)
+    }
+
+    /// The scale for a picture to start at. Safe to repeat: a picture the user has since
+    /// zoomed is left as they have it.
+    public func start(at newScale: CGFloat) {
+        let target = Self.clampScale(newScale)
+        guard target != startingScale else { return }
+        if scale == startingScale { setScale(target) }
+        startingScale = target
     }
 
     public func setScale(_ newScale: CGFloat) {

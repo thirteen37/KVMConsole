@@ -206,4 +206,30 @@ final class ViewerZoomStateTests: XCTestCase {
         let pointX = effective.minX + 0.6 * effective.width
         XCTAssertEqual(pointX, container.midX, accuracy: 1e-6)
     }
+
+    func test_aStartingScaleAppliesOnceAndLeavesTheUsersZoomAlone() {
+        let zoom = ViewerZoomState()
+        zoom.start(at: 2)
+        XCTAssertEqual(zoom.scale, 2)
+
+        zoom.setScale(1)
+        zoom.start(at: 2)
+        XCTAssertEqual(zoom.scale, 1, "zoomed out by hand, it stays so")
+
+        zoom.reset()
+        zoom.start(at: 2)
+        XCTAssertEqual(zoom.scale, 2, "a fresh connection starts over")
+    }
+
+    func test_aNewStartingScaleReplacesOnlyAnUntouchedOne() {
+        let zoom = ViewerZoomState()
+        zoom.start(at: 2)
+        zoom.start(at: 1)
+        XCTAssertFalse(zoom.isZoomed)
+
+        zoom.start(at: 2)
+        zoom.setScale(3)
+        zoom.start(at: 1)
+        XCTAssertEqual(zoom.scale, 3)
+    }
 }
