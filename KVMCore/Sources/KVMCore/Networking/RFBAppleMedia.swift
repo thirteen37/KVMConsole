@@ -16,8 +16,8 @@ enum RFBAppleMedia {
     /// to fit the 3840×2160 pixels the display's modes reach.
     ///
     /// An `enlargement` over 1 is for a screen too small for a desktop: the display is that
-    /// many times the window, or more where the least size asks it, always in the window's
-    /// shape. It gives up density, not points, where both don't fit: an iPhone held upright.
+    /// many times the window, or more where the least size asks it, in the window's shape
+    /// and at 1× density, since the screen's own density goes to the extra points.
     static func virtualDisplaySize(
         window: CGSize, scale: CGFloat, enlargement: CGFloat = 1
     ) -> (pixels: (width: Int, height: Int), points: (width: Int, height: Int)) {
@@ -26,7 +26,7 @@ enum RFBAppleMedia {
         if enlargement > 1 {
             let growth = max(enlargement, 800 / window.width, 600 / window.height)
             window = CGSize(width: window.width * growth, height: window.height * growth)
-            if window.width * 2 > 3840 || window.height * 2 > 2160 { density = 1 }
+            density = 1
         }
         let fit = min(1, 3840 / (window.width * CGFloat(density)), 2160 / (window.height * CGFloat(density)))
         func even(_ value: CGFloat, least: Int) -> Int { max(least, Int(value * fit / 2) * 2) }

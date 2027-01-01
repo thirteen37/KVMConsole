@@ -12,7 +12,7 @@ I started this after using NanoKVM to drive my spare Mac in the closet for AI-ag
 - GLKVM device profiles and control path for PiKVM-style keyboard, mouse, clipboard, and ATX power controls
 - Firmware updates for NanoKVM and GL.iNet Comet: saved devices are checked in the background and badged in the Connections list when an update is available; "Check for Updates…" in a device's context menu checks on demand and installs
 - Apple Screen Sharing support over RFB with macOS account/password authentication
-- Apple Screen Sharing's encrypted session, and its High Performance mode: a virtual display sized to the window, streamed as HEVC over SRTP/UDP, with the Mac's sound (mutable per window). Each device picks Automatic (High Performance where the link carries it, Standard where it doesn't), High Performance, or Standard, and the viewer's toolbar shows the mode running and switches it. On iPhone the virtual display is twice the screen's size
+- Apple Screen Sharing's encrypted session, and its High Performance mode: a virtual display sized to the window, streamed as HEVC over SRTP/UDP, with the Mac's sound (mutable per window). Each device picks Automatic (High Performance where the link carries it, Standard where it doesn't), High Performance, or Standard, and the viewer's toolbar shows the mode running and switches it. On iPhone the virtual display is about three times the screen's size, so that more of the desktop fits
 - Generic VNC support over RFB with standard VNC password authentication
 - Lower-latency native video and input path than driving the KVM through a browser
 - Full keyboard capture, including shortcuts such as Cmd-W that browsers normally intercept

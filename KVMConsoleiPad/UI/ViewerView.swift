@@ -166,9 +166,10 @@ struct ViewerView: View {
                 Color.clear
                     .ignoresSafeArea(.keyboard)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                        // A desktop of an iPhone's own size is too small to work in.
+                        // A desktop of an iPhone's own size is too small to work in. At 3
+                        // times, a pixel of the Mac's is about one of the iPhone's.
                         model.setWindowSize(
-                            size, scale: displayScale, enlargement: DeviceIdiom.isPhone ? 2 : 1
+                            size, scale: displayScale, enlargement: DeviceIdiom.isPhone ? 3 : 1
                         )
                     }
             }
