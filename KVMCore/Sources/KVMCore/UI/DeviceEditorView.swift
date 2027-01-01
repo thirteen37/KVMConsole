@@ -71,14 +71,151 @@ public struct DeviceEditorView: View {
     }
 
     public var body: some View {
-        if DeviceIdiom.isPhone {
-            ScrollView { form }
-        } else {
-            form.frame(width: 460)
+        #if os(iOS)
+        iOSForm
+        #else
+        macOSForm
+        #endif
+    }
+
+    #if os(iOS)
+    private var iOSForm: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Type", selection: $kvmType) {
+                        ForEach(Device.KVMType.userVisibleCases, id: \.self) { type in
+                            Text(type.displayName).tag(type)
+                        }
+                    }
+                    .onChange(of: kvmType) { _, newType in
+                        applyDefaults(for: newType)
+                    }
+                    fieldRow("Name") {
+                        TextField("Name", text: $name, prompt: Text("My KVM"))
+                    }
+                }
+
+                Section("Connection") {
+                    fieldRow("Host") {
+                        TextField("Host", text: $host, prompt: Text(hostPlaceholder))
+                            .keyboardType(.URL)
+                            .verbatimTextEntry()
+                    }
+                    if showsScheme {
+                        Picker("Scheme", selection: $scheme) {
+                            Text("HTTP").tag(Device.Scheme.http)
+                            Text("HTTPS").tag(Device.Scheme.https)
+                        }
+                    }
+                    if showsPort {
+                        fieldRow("Port") {
+                            TextField("Port", text: $port, prompt: Text(portPlaceholder))
+                                .keyboardType(.numberPad)
+                        }
+                    }
+                    if showsTLS {
+                        Toggle("Allow Self-Signed TLS", isOn: $allowsInsecureTLS)
+                    }
+                }
+
+                Section("Sign In") {
+                    if showsUsername {
+                        fieldRow(usernameLabel) {
+                            TextField(usernameLabel, text: $username, prompt: Text(usernamePlaceholder))
+                                .verbatimTextEntry()
+                        }
+                    }
+                    fieldRow("Password") {
+                        HStack {
+                            Group {
+                                if showPassword {
+                                    TextField("Password", text: $password)
+                                } else {
+                                    SecureField("Password", text: $password)
+                                }
+                            }
+                            .verbatimTextEntry()
+
+                            Button {
+                                showPassword.toggle()
+                            } label: {
+                                Image(systemName: showPassword ? "eye.slash" : "eye")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(showPassword ? "Hide password" : "Show password")
+                        }
+                    }
+                }
+
+                // Footers, since iOS has no tooltips to carry these explanations.
+                if kvmType == .nanoKVMLite {
+                    Section {
+                        Picker("Bitrate", selection: $nanoKVMBitrateKbps) {
+                            bitrateChoices
+                        }
+                    } header: {
+                        Text("Video")
+                    } footer: {
+                        Text(Self.bitrateHelp)
+                    }
+                }
+                if kvmType == .appleScreenSharing {
+                    Section {
+                        Picker("Mode", selection: $appleScreenSharingMode) {
+                            appleModeChoices
+                        }
+                    } header: {
+                        Text("Video")
+                    } footer: {
+                        Text(Self.appleModeHelp)
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .cancel) { onCancel() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { onCommit(buildDevice(), password) }
+                        .accessibilityLabel("Save")
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!isValid)
+                }
+            }
         }
     }
 
-    private var form: some View {
+    /// A text field's row: a form shows only the field's prompt, so this adds its name.
+    private func fieldRow(_ label: String, @ViewBuilder field: () -> some View) -> some View {
+        LabeledContent(label) {
+            field().multilineTextAlignment(.trailing)
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var bitrateChoices: some View {
+        Text("Adaptive").tag(Int?.none)
+        ForEach(Device.nanoKVMBitrateChoices, id: \.self) { kbps in
+            Text("\(kbps) kb/s").tag(Int?.some(kbps))
+        }
+    }
+
+    private var appleModeChoices: some View {
+        ForEach(Device.AppleScreenSharingMode.allCases, id: \.self) { mode in
+            Text(mode.displayName).tag(mode)
+        }
+    }
+
+    private static let bitrateHelp = "Adaptive lowers the bitrate when the link can't keep up and raises it again when it can. The setting applies to everyone viewing this NanoKVM."
+    private static let appleModeHelp = "High Performance streams a virtual display as video, as Screen Sharing's High Performance mode does: while you are connected, the Mac moves its windows to the virtual display and its sound plays here instead of on its speakers. Automatic uses it where the link can carry it, and Standard where it can't."
+
+    #if os(macOS)
+    private var macOSForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
 
@@ -105,18 +242,15 @@ public struct DeviceEditorView: View {
                         .textFieldStyle(.roundedBorder)
                 }
 
-                #if os(macOS)
                 if isUSBType {
                     usbPickers
                 }
-                #endif
 
                 if showsHost {
                     GridRow {
                         Text("Host")
                         TextField(hostPlaceholder, text: $host)
                             .textFieldStyle(.roundedBorder)
-                            .verbatimTextEntry()
                     }
                 }
                 if showsScheme {
@@ -144,7 +278,6 @@ public struct DeviceEditorView: View {
                         Text(usernameLabel)
                         TextField(usernamePlaceholder, text: $username)
                             .textFieldStyle(.roundedBorder)
-                            .verbatimTextEntry()
                     }
                 }
                 if showsTLS {
@@ -165,7 +298,6 @@ public struct DeviceEditorView: View {
                                 }
                             }
                             .textFieldStyle(.roundedBorder)
-                            .verbatimTextEntry()
 
                             Button {
                                 showPassword.toggle()
@@ -181,27 +313,22 @@ public struct DeviceEditorView: View {
                     GridRow {
                         Text("Bitrate")
                         Picker("Bitrate", selection: $nanoKVMBitrateKbps) {
-                            Text("Adaptive").tag(Int?.none)
-                            ForEach(Device.nanoKVMBitrateChoices, id: \.self) { kbps in
-                                Text("\(kbps) kb/s").tag(Int?.some(kbps))
-                            }
+                            bitrateChoices
                         }
                         .labelsHidden()
                         .fixedSize()
-                        .help("Adaptive lowers the bitrate when the link can't keep up and raises it again when it can. The setting applies to everyone viewing this NanoKVM.")
+                        .help(Self.bitrateHelp)
                     }
                 }
                 if kvmType == .appleScreenSharing {
                     GridRow {
                         Text("Mode")
                         Picker("Mode", selection: $appleScreenSharingMode) {
-                            ForEach(Device.AppleScreenSharingMode.allCases, id: \.self) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
+                            appleModeChoices
                         }
                         .labelsHidden()
                         .fixedSize()
-                        .help("High Performance streams a virtual display as video, as Screen Sharing's High Performance mode does: while you are connected, the Mac moves its windows to the virtual display and its sound plays here instead of on its speakers. Automatic uses it where the link can carry it, and Standard where it can't.")
+                        .help(Self.appleModeHelp)
                     }
                 }
             }
@@ -209,22 +336,18 @@ public struct DeviceEditorView: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { onCancel() }
-                    .sheetButton()
                 Button("Save") {
                     onCommit(buildDevice(), password)
                 }
                 .keyboardShortcut(.defaultAction)
-                .sheetButton(isDefault: true)
                 .disabled(!isValid)
             }
         }
         .padding(20)
-        #if os(macOS)
+        .frame(width: 460)
         .onAppear { refreshUSBDevices() }
-        #endif
     }
 
-    #if os(macOS)
     @ViewBuilder
     private var usbPickers: some View {
         GridRow {
@@ -324,7 +447,7 @@ public struct DeviceEditorView: View {
     private var hostPlaceholder: String {
         switch kvmType {
         case .comet: return "kvm.local"
-        case .appleScreenSharing, .vnc: return "<hostname-or-IP>"
+        case .appleScreenSharing, .vnc: return "Hostname or IP"
         case .nanoKVMLite, .nanoKVMUSB: return "nanokvm.local"
         }
     }
